@@ -1,0 +1,232 @@
+# VBdata.io — Target Tech Stack
+
+> The final shape of the platform: a **modern open lakehouse** that is
+> cheap to run (target **~$5–30 / month**), built from tools that are in
+> demand for Data Engineering + AI roles.
+
+This document complements [`vbdata_technical_blueprint.md`](vbdata_technical_blueprint.md)
+and supersedes its stack tables where they differ. The build order is in
+[`milestones.md`](milestones.md).
+
+---
+
+## 1. Guiding principles
+
+1. **Serverless or on-demand by default.** Nothing runs 24/7 except one
+   small orchestration host.
+2. **Open formats.** Data lives in S3 as JSON, Parquet and Apache Iceberg,
+   so any engine (DuckDB, Athena, Spark) can read it. No vendor lock-in.
+3. **Right-sized compute.** All of PlusLiga's history is likely tens of MB.
+   Single-node engines (DuckDB, Polars) are the correct choice. Distributed
+   tools are learned as deliberate experiments, not as core dependencies.
+4. **Every tool has a job.** A technology is added when a milestone needs
+   it, and its reason is recorded in an ADR.
+5. **Local == cloud.** The same code runs on a laptop (DuckDB + local
+   files) and on AWS (S3 + Glue + Athena). Only configuration changes.
+
+---
+
+## 2. Architecture
+
+```text
+External sources (PlusLiga, Tauron Liga, CEV, FIVB, CSV)
+        │
+        │  Python connectors: HTTPX + Pydantic (+ optional dlt)
+        ▼
+┌───────────────────────────────────────────────────────────┐
+│ BRONZE   s3://vbdata-lake/bronze/                          │
+│          raw JSON, immutable, + ingestion metadata         │
+└───────────────────────────────────────────────────────────┘
+        │  Airflow tasks (Python / Polars / DuckDB → PyIceberg)
+        ▼
+┌───────────────────────────────────────────────────────────┐
+│ SILVER   Iceberg tables, registered in Glue Data Catalog   │
+│          canonical entities, dedup, identity mapping       │
+└───────────────────────────────────────────────────────────┘
+        │  dbt (dbt-duckdb locally, dbt-athena in AWS)
+        ▼
+┌───────────────────────────────────────────────────────────┐
+│ GOLD     facts & dimensions with documented grain          │
+│          + metric definitions                              │
+└───────────────────────────────────────────────────────────┘
+        │
+        ├──► Evidence.dev dashboards (static site)
+        ├──► FastAPI on Lambda ──► MCP server / AI assistant
+        └──► ML features → XGBoost → MLflow
+
+Orchestration: Apache Airflow 3 (DAGs, asset-aware scheduling, Cosmos for dbt)
+Infra: Terraform · CI/CD: GitHub Actions + OIDC · Monitoring: CloudWatch + Budgets
+```
+
+---
+
+## 3. Stack by layer — and what each tool is used for
+
+### 3.1 Ingestion
+
+| Tool | Use case in VBdata.io |
+|---|---|
+| **Python 3.12 + uv** | Project and dependency management; reproducible environment via `uv.lock`. |
+| **HTTPX** | HTTP client for source connectors: timeouts, retries, rate limiting, async when useful. |
+| **Pydantic v2** | Two sets of schemas: *source* schemas (validate what PlusLiga returns) and *canonical* schemas (`Competition`, `Team`, `Match`, `Player`, …). Acts as the data contract at the system boundary. |
+| **dlt (dltHub)** *(optional)* | Loading layer for connectors: incremental state, schema inference/evolution, write to filesystem/S3/DuckDB. Use it if hand-written load logic grows; keep extraction logic custom. |
+| **tenacity** | Retry with exponential backoff for flaky sources. |
+
+**Use case:** "Fetch all PlusLiga matches for season 2024/25, save every raw
+response with checksum and run ID, re-run tomorrow and only pick up changes."
+
+### 3.2 Storage and table format
+
+| Tool | Use case |
+|---|---|
+| **Amazon S3** | Single storage layer for Bronze / Silver / Gold and ML artifacts. Lifecycle rules move old raw snapshots to cheaper storage classes. |
+| **JSON** | Bronze format — exact copy of source payloads. |
+| **Apache Iceberg** (via **PyIceberg**) | Silver and Gold table format. Gives ACID writes, `MERGE`/upserts, schema evolution and **time travel** — which directly solves "providers correct match statistics later" (you can see what a table looked like before a correction). |
+| **AWS Glue Data Catalog** | Iceberg catalog in AWS: one place where Athena, DuckDB, Spark and dbt find tables. Free tier covers this project. |
+| **PyIceberg SQL catalog (SQLite)** | Local Iceberg catalog, so the lakehouse works on a laptop without AWS. |
+
+**Use case:** "A referee correction changes a set score from 25:23 to 26:24.
+The Silver `matches` table is upserted; Iceberg keeps the old snapshot, and
+an audit query shows both versions."
+
+### 3.3 Compute / query engines
+
+| Tool | Use case |
+|---|---|
+| **DuckDB** | Main engine: Bronze→Silver processing, local dbt target, ad-hoc analysis, API query engine, AI text-to-SQL target. Reads Parquet and Iceberg directly from S3. |
+| **Polars** | DataFrame work in Python (normalization, feature engineering). Replaces pandas. |
+| **Amazon Athena** | Serverless SQL over the lake in AWS; dbt-athena target for Gold. Pay per data scanned — cents for this volume. |
+| **PySpark** *(learning experiment only)* | Run locally against the same Iceberg tables to re-implement one Silver job; compare with DuckDB in an ADR. |
+
+### 3.4 Transformation
+
+| Tool | Use case |
+|---|---|
+| **dbt Core** | Silver → Gold modelling: `staging` → `intermediate` → `marts`. Tests (unique, not_null, relationships, accepted_values), docs, lineage. |
+| **dbt-duckdb** | Local and CI target — whole dbt project runs with no cloud. |
+| **dbt-athena** | AWS target; materializes Gold as Iceberg tables. |
+| **sqlfluff** | SQL linting in CI. |
+
+**Use case:** `fct_player_match_stats`, `dim_team`, `mart_team_form_last_10`,
+with metric formulas (attack efficiency, positive reception %) defined once.
+
+### 3.5 Orchestration
+
+| Tool | Use case |
+|---|---|
+| **Apache Airflow 3 (OSS)** | DAGs for ingestion → Silver → dbt → ML. Use the modern features: **TaskFlow API** (`@task`), **assets** (formerly datasets) so a DAG runs when its upstream data is updated, dynamic task mapping (one task per season/match), `catchup`/backfills by logical date, retries and SLAs/alerting callbacks. |
+| **Astronomer Cosmos** | Renders each dbt model and test as its own Airflow task, so you see dbt lineage, retries and failures per model in the Airflow UI. |
+| **Hosting** | One VM with Docker Compose: Airflow api-server + scheduler + dag-processor + Postgres, **LocalExecutor** (no Celery/Redis). Airflow needs ~4 GB RAM: a Hetzner 4 GB VPS (a few €/mo) or AWS t4g.medium (~$25/mo, stop it outside the season). Public subnet, no NAT Gateway. **Not MWAA** (managed Airflow starts at hundreds of $/mo). |
+
+### 3.6 Data quality and contracts
+
+| Tool | Use case |
+|---|---|
+| **Pydantic** | Contract at ingestion: reject or quarantine malformed records. |
+| **dbt tests** | Uniqueness, referential integrity, accepted values (positions `OH/OPP/S/MB/L`), sets-won consistent with set scores. |
+| **Airflow check tasks** | `SQLColumnCheckOperator` / `SQLTableCheckOperator` or small `@task` checks after each load: freshness ("PlusLiga results not updated in 3 days during season"), row-count anomalies, null rates. Failures alert via callback (email/Slack). |
+
+### 3.7 Serving: dashboards and API
+
+| Tool | Use case |
+|---|---|
+| **Evidence.dev** | Dashboards as code (SQL + Markdown), built into a static site. Pages: competition standings, team profile, player comparison, match detail. Hosted for free on S3 + CloudFront or GitHub Pages. |
+| **FastAPI** | Public read API: `/competitions`, `/matches/{id}`, `/teams/{id}/form`, `/players/{id}/stats`. OpenAPI docs out of the box. |
+| **AWS Lambda** (+ Mangum, function URL or API Gateway HTTP API) | Runs FastAPI serverless. Queries a compact Gold export (DuckDB / Parquet in S3). Pay per request; free tier covers a portfolio project. |
+| **Streamlit** *(optional)* | Quick internal tools (identity-resolution review, data-quality explorer). |
+
+### 3.8 Machine learning
+
+| Tool | Use case |
+|---|---|
+| **scikit-learn, XGBoost** | Match outcome model `P(home_team_wins)`: logistic regression baseline → XGBoost → calibration. |
+| **dbt + Polars** | Point-in-time features (rolling form, efficiencies, rest days, head-to-head) computed only from data available before the match. |
+| **MLflow** | Experiment tracking and model registry; backend local/SQLite, artifacts in S3. |
+| **Airflow** | Training and batch prediction DAGs; weekly predictions for upcoming fixtures, triggered when the Gold features asset updates. |
+
+### 3.9 AI
+
+| Tool | Use case |
+|---|---|
+| **LLM via Amazon Bedrock or Claude API** | Behind a small provider-agnostic interface. |
+| **Metric catalog (YAML)** | Semantic layer: allowed tables, columns, metric formulas and descriptions fed to the LLM. |
+| **sqlglot** | Parse generated SQL, enforce allow-list of tables/columns, block DDL/DML, inject `LIMIT`. |
+| **DuckDB (read-only)** | Executes validated queries against Gold. |
+| **MCP server** (Python MCP SDK) | Exposes tools such as `list_metrics`, `query_gold`, `get_team_form` so any MCP client (Claude Desktop, IDEs) can query VBdata.io. |
+| **LanceDB** | Embedded vector store (files on S3) for RAG over metric docs, data dictionary and scouting reports. |
+| **Eval suite (pytest)** | Fixed questions with expected SQL / answers, run in CI. |
+
+**Use case:** "Which outside hitters had the best attack efficiency in
+PlusLiga 2024/25 (min. 100 attempts)?" → validated SQL → answer with metric
+definition, season and source cited.
+
+### 3.10 Event-driven / live data (later)
+
+| Tool | Use case |
+|---|---|
+| **Redpanda (Docker, local)** | Kafka-compatible broker to learn streaming: replay a match point-by-point as events. |
+| **Amazon SQS + Lambda** | Cloud version: live score updates queued and appended to an Iceberg `rally_events` table. No always-on cluster. |
+
+### 3.11 Infrastructure, CI/CD, observability
+
+| Tool | Use case |
+|---|---|
+| **Terraform** | All AWS resources: S3 buckets, Glue databases, IAM roles, Lambda, ECR, VM, CloudWatch alarms, Budgets. `dev` and `prod` environments. |
+| **Docker** | Airflow image (with project code + dbt) and API image. |
+| **Amazon ECR** | Image registry. |
+| **GitHub Actions + OIDC** | CI: ruff, mypy, pytest, sqlfluff, `dbt build` on DuckDB, AI eval. CD: build/push images, deploy Lambda, sync DAGs/image to the Airflow host. No long-lived AWS keys. |
+| **pre-commit** | Ruff, formatting and basic checks before each commit. |
+| **AWS Secrets Manager / SSM Parameter Store** | API keys (LLM, third-party data). Parameter Store standard tier is free. |
+| **CloudWatch** | Logs from Lambda/VM, alarms on failures. |
+| **structlog** | Structured JSON logs with `ingestion_run_id`. |
+| **AWS Budgets** | Billing alerts at $10 and $25 — set up on day one of AWS work. |
+
+---
+
+## 4. Cost guardrails
+
+**Expected monthly cost:** ~$5–30 (mostly the Airflow VM; S3, Glue
+Catalog, Athena, Lambda and CloudFront are cents or free tier at this scale).
+
+**Avoid — these quietly cost money:**
+
+| Avoid | Why | Use instead |
+|---|---|---|
+| NAT Gateway | ~$33/mo just to exist | Public subnet + security groups, VPC endpoints for S3 |
+| Application Load Balancer | ~$16+/mo | Lambda function URL / API Gateway HTTP API / CloudFront |
+| RDS | Always-on instance | Postgres in Docker on the Airflow VM; SQLite for MLflow |
+| Always-on Fargate services | Billed per second, 24/7 | Lambda, or scheduled tasks |
+| Glue ETL jobs, EMR | Per-minute billing with minimums | DuckDB / Polars in Airflow tasks |
+| MWAA, Redshift, MSK, OpenSearch | Expensive managed services | Self-hosted Airflow, Athena/DuckDB, SQS/Redpanda, LanceDB |
+| Databricks / Snowflake | Overkill and paid | Iceberg + DuckDB + Athena |
+
+---
+
+## 5. Skills this stack demonstrates
+
+| Area | Evidence |
+|---|---|
+| Lakehouse design | Medallion layers on S3 + Iceberg + Glue Catalog |
+| Ingestion | Idempotent, incremental connectors with contracts and lineage metadata |
+| Modelling | dbt with explicit grain, tests, docs, metrics |
+| Orchestration | Airflow 3 DAGs, asset-aware scheduling, backfills, dbt via Cosmos |
+| Multi-engine | Same tables read by DuckDB, Athena and (experiment) Spark |
+| Serverless | Lambda API, Athena, SQS |
+| MLOps | Point-in-time features, time-based validation, MLflow |
+| Applied AI | Guarded text-to-SQL, RAG, MCP server, automated evals |
+| Platform | Terraform, OIDC CI/CD, observability, cost control |
+
+---
+
+## 6. Decisions to record as ADRs
+
+- ADR-001: Open lakehouse on S3 + Iceberg instead of a warehouse
+- ADR-002: Medallion architecture (Bronze / Silver / Gold)
+- ADR-003: Self-hosted Airflow (LocalExecutor) instead of MWAA
+- ADR-004: DuckDB as primary engine; Spark only as an experiment
+- ADR-005: Player and team identity resolution
+- ADR-006: Handling source corrections with Iceberg snapshots
+- ADR-007: Restricting LLM-generated SQL
+- ADR-008: Serverless serving (Lambda) instead of Fargate + ALB
+- ADR-009: Evidence.dev vs Streamlit for dashboards
+- ADR-010: Data licensing and what may be published (see `docs/sources/plusliga.md`)

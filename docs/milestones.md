@@ -1,0 +1,278 @@
+# VBdata.io — Milestones
+
+> What to build, in what order, and how to know each step is done.
+> Stack details and reasons for each tool: [`tech_stack.md`](tech_stack.md).
+
+Milestones are **outcome-based, not date-based**. Each one ends with
+something that works end to end and can be shown in the README. Don't start
+the next milestone until the current one's *Definition of done* holds.
+
+| # | Milestone | Main outcome | New tech you learn |
+|---|---|---|---|
+| M0 | Foundation | Reproducible repo, source researched, contracts defined | uv, Ruff, pytest, pre-commit, Pydantic |
+| M1 | First connector | Real PlusLiga data in Bronze, idempotent | HTTPX, tenacity, structlog |
+| M2 | Local lakehouse | Silver Iceberg + Gold dbt models, queryable locally | PyIceberg, DuckDB, Polars, dbt |
+| M3 | Orchestration | Whole pipeline runs as Airflow DAGs with checks | Airflow 3, Astronomer Cosmos |
+| M4 | AWS lakehouse | Same pipeline on S3 + Glue + Athena, via Terraform | S3, Glue Catalog, Athena, Terraform, OIDC |
+| M5 | Serving | Public dashboards and API | Evidence.dev, FastAPI, Lambda |
+| M6 | Data science | Reproducible match-outcome predictions | scikit-learn, XGBoost, MLflow |
+| M7 | AI assistant | Grounded Q&A over Gold data + MCP server | LLM APIs, sqlglot, LanceDB, MCP |
+| M8 | Expansion & events | More sources, live/event-driven ingestion | SQS, Redpanda, (optional) dlt |
+| M9 | Production maturity | Observable, documented, cost-reviewed platform | CloudWatch, Spark experiment, ADRs |
+
+---
+
+## M0 — Foundation
+
+**Goal:** a clean, reproducible project and a clear understanding of the
+first data source.
+
+**Build:**
+- Git repo `vbdata` with `uv` project (`pyproject.toml`, `uv.lock`), Python 3.12.
+- Ruff, mypy, pytest, pre-commit configured; GitHub Actions CI running them.
+- Lean folder structure: `src/vbdata/`, `tests/`, `docs/`, `data/` (gitignored).
+- `docs/sources/plusliga.md`: what pages/endpoints exist, what data is
+  available (fixtures, results, set scores, player stats), HTML vs JSON,
+  rate limits, `robots.txt`, terms of use.
+- Canonical Pydantic models: `Competition`, `Season`, `Team`, `Player`,
+  `Match`, `MatchSet`, `PlayerMatchStats`.
+- README with project goal and setup steps; ADR template + ADR-001, ADR-002.
+
+**Definition of done:**
+- `git clone` → `uv sync` → `uv run pytest` passes on a fresh machine.
+- CI is green.
+- Source access method and usage terms documented.
+
+---
+
+## M1 — First connector (Bronze)
+
+**Goal:** real historical PlusLiga data collected reliably and repeatably.
+
+**Build:**
+- `connectors/plusliga/`: HTTP client (HTTPX, timeouts, retries with
+  tenacity, polite rate limit, custom User-Agent), parsers, source schemas.
+- Bronze writer: one raw file per response under
+  `data/bronze/source=plusliga/entity=<x>/retrieved_date=<d>/…json`,
+  plus a metadata record: `source_name`, `source_record_id`, `entity_type`,
+  `retrieved_at`, `ingestion_run_id`, `payload_checksum`, `schema_version`,
+  `http_status`, `ingestion_status`.
+- Checksum-based change detection: unchanged payloads are skipped.
+- CLI: `uv run vbdata ingest plusliga --season 2024`.
+- Structured JSON logs (structlog) tagged with `ingestion_run_id`.
+- Tests using saved sample payloads (fixtures), no network in unit tests.
+
+**Definition of done:**
+- At least one full historical season ingested.
+- Running the command twice creates no duplicate logical records.
+- A failed request is logged, visible, and retryable without corrupting state.
+- Malformed payloads fail validation with a clear error.
+
+---
+
+## M2 — Local lakehouse (Silver + Gold)
+
+**Goal:** turn raw data into trustworthy, analytics-ready tables on a laptop.
+
+**Build:**
+- Local Iceberg catalog (PyIceberg SQL catalog on SQLite) and warehouse dir.
+- Silver jobs (Polars/DuckDB → PyIceberg): normalize Bronze into canonical
+  tables `competitions`, `seasons`, `teams`, `players`, `matches`, `sets`,
+  `player_match_stats`; deduplicate; upsert on natural keys.
+- Identity mapping tables: `map_source_team_id`, `map_source_player_id`
+  with stable internal IDs.
+- dbt project (`dbt-duckdb`): `staging` → `intermediate` → `marts`:
+  `dim_competition`, `dim_season`, `dim_team`, `dim_player`, `dim_date`,
+  `fct_match`, `fct_set`, `fct_player_match_stats`, `mart_team_form`.
+- dbt tests: unique, not_null, relationships, accepted_values (positions),
+  custom test "sets won match set scores".
+- Metric definitions documented once (attack efficiency, serve efficiency,
+  positive reception %), with explicit zero-denominator handling.
+- `docs/data-dictionary/` generated from dbt docs.
+
+**Definition of done:**
+- `dbt build` passes locally and in CI (DuckDB target).
+- A correction in a re-ingested match updates Silver; the previous value is
+  visible through Iceberg time travel.
+- Example analytical queries in DuckDB (standings, top attackers) return
+  sensible results.
+
+---
+
+## M3 — Orchestration
+
+**Goal:** the whole pipeline is one observable, schedulable graph.
+
+**Build:**
+- Airflow 3 DAGs using the TaskFlow API (`@task`):
+  - `ingest_plusliga` — dynamic task mapping, one task per season/round;
+    emits an **asset** (`bronze/plusliga`) on success.
+  - `build_silver` — scheduled on that asset (runs when new Bronze lands).
+  - `build_gold` — dbt models and tests as individual tasks via
+    **Astronomer Cosmos**.
+- Backfills by logical date / season (`airflow backfill` or the UI).
+- Schedule: nightly ingestion during the season.
+- **Check tasks:** freshness, row-count anomaly, null-rate on key columns
+  (SQL check operators or `@task` checks); failure callbacks send alerts.
+- Airflow Connections/Variables so the same DAGs target local files or S3.
+- DAG tests in pytest: DAGs import without errors, task dependencies as expected.
+- `docker-compose.yml`: api-server + scheduler + dag-processor + Postgres,
+  LocalExecutor (no Celery/Redis).
+
+**Definition of done:**
+- `docker compose up` → trigger the DAGs and build Bronze → Silver → Gold from an empty state.
+- A whole past season can be backfilled from the UI.
+- A failed check or task is clearly visible in the Airflow UI and triggers an alert.
+
+---
+
+## M4 — AWS lakehouse
+
+**Goal:** the same pipeline running in AWS, infrastructure fully as code,
+cost under control.
+
+**Build:**
+- **AWS Budgets alerts first** ($10 / $25).
+- Terraform (`infrastructure/terraform/`, `dev` env first): S3 lake bucket
+  with prefixes and lifecycle rules, Glue databases, IAM roles (least
+  privilege), ECR repo, small VM for Airflow (~4 GB RAM, public subnet, no NAT),
+  CloudWatch log groups.
+- Switch Iceberg catalog to **Glue Data Catalog**; Bronze/Silver/Gold on S3.
+- dbt `athena` target for Gold (Iceberg tables); keep `duckdb` target for CI.
+- GitHub Actions with **OIDC**: build and push the Airflow image to ECR, deploy
+  to the VM.
+- Secrets in SSM Parameter Store / Secrets Manager.
+
+**Definition of done:**
+- `terraform apply` from scratch recreates the environment.
+- Nightly schedule runs in AWS; tables are queryable in Athena **and** in
+  local DuckDB pointed at S3.
+- No long-lived AWS keys anywhere.
+- Monthly cost estimate documented and within target.
+
+---
+
+## M5 — Serving: dashboards and API
+
+**Goal:** people can explore the data.
+
+**Build:**
+- **Evidence.dev** site: competition standings, match detail (set scores),
+  team profile (form, efficiencies), player comparison (position-aware).
+  Built in CI, hosted on S3 + CloudFront or GitHub Pages.
+- **FastAPI** read API: `/competitions`, `/seasons/{id}/matches`,
+  `/matches/{id}`, `/teams/{id}`, `/teams/{id}/form`, `/players/{id}/stats`.
+  Pagination, response models, OpenAPI docs.
+- Deploy API on **Lambda** (Mangum) behind a function URL or API Gateway
+  HTTP API; it queries a compact Gold export (DuckDB/Parquet on S3).
+- Airflow DAG that refreshes the Gold export and triggers a dashboard rebuild.
+
+**Definition of done:**
+- Public dashboard URL and API URL in the README.
+- API endpoints covered by tests; contract tests against Gold schemas.
+- Dashboard numbers match the documented metric definitions.
+
+---
+
+## M6 — Data science: match outcome prediction
+
+**Goal:** a reproducible, honest prediction pipeline.
+
+**Build:**
+- Point-in-time feature models (dbt/Polars): rolling win rate (last 10),
+  rolling attack/serve/reception efficiency, head-to-head, rest days, home
+  indicator — each computed only from matches **before** the target match.
+- **Leakage tests:** assert every feature timestamp < match start.
+- Time-based train/validation/test split by season.
+- Models: naive baseline (home win rate) → logistic regression → XGBoost
+  → probability calibration.
+- Metrics: log loss, Brier score, ROC AUC, calibration plot.
+- **MLflow** tracking (params, dataset version, metrics, artifacts in S3) and
+  model registry.
+- Airflow DAG tasks: `training_dataset`, `match_outcome_model`,
+  `upcoming_match_predictions`; predictions shown in dashboard and API.
+
+**Definition of done:**
+- Training is reproducible from a pinned dataset version.
+- Every model is compared to the baseline; results documented in
+  `docs/ml/match_outcome.md`.
+- Weekly predictions for upcoming fixtures are generated automatically.
+
+---
+
+## M7 — AI assistant
+
+**Goal:** answer natural-language questions with grounded, verifiable data.
+
+**Build:**
+- **Metric catalog (YAML):** allowed tables/columns, metric formulas,
+  descriptions, example questions.
+- Text-to-SQL pipeline: intent → SQL generation (LLM via Bedrock or Claude
+  API, behind a provider interface) → **sqlglot** validation (allow-list,
+  read-only, forced `LIMIT`, timeout) → DuckDB read-only execution → answer
+  with metric definition, season and source.
+- Honest refusal for unsupported questions (e.g. data not available).
+- **RAG** with **LanceDB** over metric docs, data dictionary and ADRs.
+- **MCP server** exposing tools: `list_metrics`, `describe_table`,
+  `query_gold`, `get_team_form`, `get_prediction`.
+- Eval set (30–50 questions with expected SQL/results), run in CI with a
+  pass-rate threshold. Log prompts, generated SQL and outcomes.
+
+**Definition of done:**
+- Assistant answers the blueprint's example questions correctly, citing
+  scope and metric definitions.
+- Malicious/invalid SQL is blocked (tested).
+- MCP server usable from an MCP client (e.g. Claude Desktop).
+- Eval pass rate tracked over time.
+
+---
+
+## M8 — Expansion and event-driven ingestion
+
+**Goal:** prove the design scales to more sources and to live data.
+
+**Build:**
+- Second and third connectors: Tauron Liga (same structure → reuse) and one
+  international source (CEV or FIVB). Identity resolution across sources.
+- Optionally migrate load logic to **dlt** if it reduces custom code.
+- Local streaming lab: **Redpanda** in Docker; a replay producer that emits
+  a historical match point-by-point; a consumer appending to an Iceberg
+  `rally_events` table (only where the source really has point-by-point data).
+- Cloud version: **SQS + Lambda** for live score updates during match days.
+
+**Definition of done:**
+- Adding a source requires no changes to Gold models.
+- Cross-source players/teams map to the same canonical IDs (tested).
+- A replayed match produces correct `fct_rally_event` and `fct_set` results.
+
+---
+
+## M9 — Production maturity
+
+**Goal:** a platform someone else could operate.
+
+**Build:**
+- CloudWatch alarms on pipeline failures and stale data; alert to email.
+- Runbooks: failed ingestion, source format change, backfill, cost spike.
+- **Spark experiment:** re-implement one Silver job in PySpark against the
+  same Iceberg tables; benchmark vs DuckDB; write ADR-004 conclusion.
+- Iceberg table maintenance: snapshot expiry, compaction (scheduled asset).
+- Security review: IAM least privilege, public endpoints, secrets.
+- Cost review vs target; architecture diagram and ADRs up to date.
+- README "tour": what the platform does, how to run it, links to live demo.
+
+**Definition of done:**
+- Another developer can clone, follow the README, and run the full local
+  pipeline — and deploy dev to their own AWS account.
+- All ADRs written; monthly cost within budget.
+
+---
+
+## Rules that apply to every milestone
+
+- Get real data flowing before adding new tools.
+- Never fabricate data (e.g. rally events from aggregate stats).
+- Missing ≠ zero — handle missing statistics explicitly.
+- Pipelines are idempotent; completed matches can still be corrected.
+- Every new tool gets a reason in an ADR.
+- Only claim on a CV what is actually built and working.
