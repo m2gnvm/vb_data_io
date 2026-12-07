@@ -47,6 +47,7 @@ Then query Gold, for example from Python:
 
 ```python
 import duckdb
+
 con = duckdb.connect("data/gold/vbdata.duckdb", read_only=True)
 con.sql("select position, team_name, wins, losses, league_points from marts.mart_standings")
 ```
