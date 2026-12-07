@@ -1,0 +1,35 @@
+name: vbdata
+version: "0.2.0"
+config-version: 2
+profile: vbdata
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+target-path: target
+clean-targets: ["target", "dbt_packages", "logs"]
+
+flags:
+  send_anonymous_usage_stats: false
+
+# Iceberg sources are loaded into the DuckDB schema "silver" on first use.
+# Create it up front, or parallel threads race to create it.
+on-run-start:
+  - "create schema if not exists silver"
+
+vars:
+  # Allowed gap (points) when reconciling player stats with set scores;
+  # PLS data is occasionally off by one point (see docs/sources/plusliga.md).
+  reconciliation_tolerance: 2
+
+models:
+  vbdata:
+    staging:
+      +schema: staging
+      +materialized: view
+    intermediate:
+      +schema: intermediate
+      +materialized: view
+    marts:
+      +schema: marts
+      +materialized: table

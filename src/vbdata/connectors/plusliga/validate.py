@@ -1,14 +1,15 @@
-"""Validate an ingested season from Bronze and reconcile player stats with scores.
+"""Validate a season and reconcile player stats with scores.
 
-Reconciliation (per completed match, per team)::
+Builds the season's canonical records (exactly what Silver would receive) and
+checks them. Reconciliation, per completed match and team::
 
     team points  =  its players' points  +  opponent serve errors
                  +  opponent attack errors  +  other opponent errors
 
 "Other errors" (net touches, four hits, rotation faults, ...) are not in the
 per-player stats, so ``unexplained = team points - explained`` must be
-**>= 0** and is normally small. A negative value means double-counted or wrong
-data; a large value usually means a player is missing from the rosters.
+**>= 0** and is normally small. A negative value means wrong data; a large
+value usually means a player is missing from the rosters.
 """
 
 from __future__ import annotations
@@ -17,20 +18,10 @@ import statistics
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from pydantic import ValidationError
-
-from vbdata.connectors.plusliga import SOURCE_NAME, normalize
-from vbdata.connectors.plusliga.parsers import (
-    ParseError,
-    parse_match,
-    parse_player_season,
-    parse_schedule,
-    parse_team_season,
-)
-from vbdata.connectors.plusliga.schemas import MatchPage, PlayerMatchRow
+from vbdata.connectors.plusliga.silver import SeasonBuild, build_season
 from vbdata.connectors.plusliga.urls import SeasonRef
+from vbdata.identity import IdentityResolver
 from vbdata.ingestion.bronze import BronzeStore
-from vbdata.models import MatchStatus
 
 # Above this many unexplained points per team and match, flag a warning.
 UNEXPLAINED_WARN_THRESHOLD = 15
@@ -41,8 +32,9 @@ SOURCE_TOLERANCE = 2
 
 @dataclass
 class TeamReconciliation:
-    match_id: int
-    team_id: int
+    match_id: str
+    source_match_id: int
+    team_id: str
     team_points: int
     player_points: int
     opponent_errors: int
@@ -55,14 +47,7 @@ class TeamReconciliation:
 @dataclass
 class SeasonReport:
     season: str
-    matches_in_schedule: int = 0
-    matches_completed: int = 0
-    matches_with_page: int = 0
-    players: int = 0
-    player_match_rows: int = 0
-    canonical_matches: int = 0
-    canonical_sets: int = 0
-    canonical_player_stats: int = 0
+    build: SeasonBuild
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     reconciliation: list[TeamReconciliation] = field(default_factory=list)
@@ -72,13 +57,15 @@ class SeasonReport:
         return not self.errors
 
     def summary_lines(self) -> list[str]:
+        b = self.build
+        completed = sum(1 for m in b.rows("matches") if m["status"] == "completed")
         lines = [
             f"Season {self.season}",
-            f"  schedule: {self.matches_in_schedule} matches, {self.matches_completed} completed",
-            f"  match pages: {self.matches_with_page}",
-            f"  players: {self.players}, per-match rows: {self.player_match_rows}",
-            f"  canonical: {self.canonical_matches} matches, {self.canonical_sets} sets, "
-            f"{self.canonical_player_stats} player-match stats",
+            f"  matches: {b.count('matches')} ({completed} completed), "
+            f"sets: {b.count('match_sets')}",
+            f"  teams: {b.count('team_seasons')}, players: {b.count('players')}, "
+            f"roster rows: {b.count('player_team_seasons')}",
+            f"  player-match stats: {b.count('player_match_stats')}",
         ]
         if self.reconciliation:
             values = [r.unexplained for r in self.reconciliation]
@@ -92,138 +79,67 @@ class SeasonReport:
         return lines
 
 
-def validate_season(store: BronzeStore, season: SeasonRef) -> SeasonReport:
-    report = SeasonReport(season=season.label)
-    tour = season.tour_id
+def reconcile(build: SeasonBuild) -> list[TeamReconciliation]:
+    points: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    matches = {m["match_id"]: m for m in build.rows("matches") if m["status"] == "completed"}
+    for s in build.rows("match_sets"):
+        match = matches.get(s["match_id"])
+        if match is not None:
+            points[s["match_id"]][match["home_team_id"]] += s["home_points"]
+            points[s["match_id"]][match["away_team_id"]] += s["away_points"]
 
-    schedule_snap = store.latest(SOURCE_NAME, "schedule", str(tour))
-    if schedule_snap is None:
-        report.errors.append("no schedule snapshot; run ingestion first")
-        return report
-    schedule = parse_schedule(schedule_snap.read_bytes(), tour)
-    report.matches_in_schedule = len(schedule.entries)
+    player_points: dict[tuple[str, str], int] = defaultdict(int)
+    errors: dict[tuple[str, str], int] = defaultdict(int)
+    has_stats: set[str] = set()
+    for r in build.rows("player_match_stats"):
+        key = (r["match_id"], r["team_id"])
+        has_stats.add(r["match_id"])
+        player_points[key] += r["points_total"] or 0
+        errors[key] += (r["serve_errors"] or 0) + (r["attack_errors"] or 0)
 
-    # ---- matches
-    pages: dict[int, MatchPage] = {}
-    for entry in schedule.entries:
-        snap = store.latest(SOURCE_NAME, "match", str(entry.match_id))
-        if snap is None:
-            if entry.team_a_sets is not None:
-                report.errors.append(f"match {entry.match_id}: completed but no match page")
+    result = []
+    for match_id, match in matches.items():
+        if match_id not in has_stats:
             continue
-        try:
-            page = parse_match(snap.read_bytes(), entry.match_id)
-        except ParseError as exc:
-            report.errors.append(f"match {entry.match_id}: {exc}")
-            continue
-        pages[entry.match_id] = page
-        if (page.home_team_id, page.away_team_id) != entry.team_ids:
-            report.warnings.append(
-                f"match {entry.match_id}: schedule teams {entry.team_ids} != match page "
-                f"({page.home_team_id}, {page.away_team_id})"
-            )
-        try:
-            match = normalize.to_match(page, season.start_year)
-            sets = normalize.to_sets(page)
-        except (ValidationError, ValueError) as exc:
-            report.errors.append(f"match {entry.match_id}: invalid canonical record: {exc}")
-            continue
-        report.canonical_matches += 1
-        report.canonical_sets += len(sets)
-        if match.status is MatchStatus.COMPLETED:
-            report.matches_completed += 1
-            won = sum(1 for s in sets if not s.is_golden_set)
-            if won != (page.home_sets or 0) + (page.away_sets or 0):
-                report.errors.append(f"match {entry.match_id}: set rows do not match set score")
-    report.matches_with_page = len(pages)
-
-    # ---- team memberships (a player can move teams mid-season)
-    teams_of_player: dict[int, set[int]] = defaultdict(set)
-    for snap in store.iter_latest(SOURCE_NAME, "team_season"):
-        if not snap.meta.source_record_id.startswith(f"{tour}-"):
-            continue
-        team_id = int(snap.meta.source_record_id.split("-")[1])
-        team = parse_team_season(snap.read_bytes(), tour, team_id)
-        for entry_ in team.roster:
-            teams_of_player[entry_.player_id].add(team_id)
-
-    # ---- player stats
-    rows_by_match: dict[int, list[tuple[int, PlayerMatchRow]]] = defaultdict(list)
-    seen: set[tuple[int, int]] = set()
-    for snap in store.iter_latest(SOURCE_NAME, "player_season"):
-        if not snap.meta.source_record_id.startswith(f"{tour}-"):
-            continue
-        pid = int(snap.meta.source_record_id.split("-")[1])
-        try:
-            player = parse_player_season(snap.read_bytes(), tour, pid)
-        except ParseError as exc:
-            report.errors.append(f"player {pid}: {exc}")
-            continue
-        report.players += 1
-        for row in player.matches:
-            report.player_match_rows += 1
-            if (row.match_id, pid) in seen:
-                report.errors.append(f"duplicate stats row: match {row.match_id}, player {pid}")
-                continue
-            seen.add((row.match_id, pid))
-            match_page = pages.get(row.match_id)
-            if match_page is None:
-                report.warnings.append(f"player {pid}: stats for unknown match {row.match_id}")
-                continue
-            player_team = normalize.player_team_for_match(player, match_page, teams_of_player[pid])
-            if player_team is None:
-                report.errors.append(
-                    f"player {pid} in match {row.match_id}: cannot determine team "
-                    f"(rosters: {sorted(teams_of_player[pid])})"
-                )
-                continue
-            try:
-                normalize.to_player_match_stats(row, pid, player_team)
-            except ValidationError as exc:
-                report.errors.append(f"player {pid} match {row.match_id}: {exc}")
-                continue
-            report.canonical_player_stats += 1
-            rows_by_match[row.match_id].append((player_team, row))
-
-    # ---- reconciliation
-    for mid, page in pages.items():
-        if normalize.match_status(page) is not MatchStatus.COMPLETED:
-            continue
-        rows = rows_by_match.get(mid)
-        if not rows:
-            report.warnings.append(f"match {mid}: completed but no player stats")
-            continue
-        points = {
-            page.home_team_id: sum(s.home_points for s in page.sets),
-            page.away_team_id: sum(s.away_points for s in page.sets),
-        }
-        for team_id, opponent_id in (
-            (page.home_team_id, page.away_team_id),
-            (page.away_team_id, page.home_team_id),
+        for team, opponent in (
+            (match["home_team_id"], match["away_team_id"]),
+            (match["away_team_id"], match["home_team_id"]),
         ):
-            rec = TeamReconciliation(
-                match_id=mid,
-                team_id=team_id,
-                team_points=points[team_id],
-                player_points=sum(r.points_total for t, r in rows if t == team_id),
-                opponent_errors=sum(
-                    r.serve_errors + r.attack_errors for t, r in rows if t == opponent_id
-                ),
+            result.append(
+                TeamReconciliation(
+                    match_id=match_id,
+                    source_match_id=build.match_source_ids[match_id],
+                    team_id=team,
+                    team_points=points[match_id][team],
+                    player_points=player_points[(match_id, team)],
+                    opponent_errors=errors[(match_id, opponent)],
+                )
             )
-            report.reconciliation.append(rec)
-            if -SOURCE_TOLERANCE <= rec.unexplained < 0:
-                report.warnings.append(
-                    f"match {mid} team {team_id}: player points + opponent errors exceed "
-                    f"team points by {-rec.unexplained} (within source tolerance)"
-                )
-            elif rec.unexplained < 0:
-                report.errors.append(
-                    f"match {mid} team {team_id}: player points + opponent errors exceed "
-                    f"team points by {-rec.unexplained}"
-                )
-            elif rec.unexplained > UNEXPLAINED_WARN_THRESHOLD:
-                report.warnings.append(
-                    f"match {mid} team {team_id}: {rec.unexplained} unexplained points "
-                    "(missing player?)"
-                )
+    return result
+
+
+def validate_season(store: BronzeStore, season: SeasonRef) -> SeasonReport:
+    build = build_season(store, season, IdentityResolver())
+    report = SeasonReport(
+        season=season.label, build=build, errors=list(build.errors), warnings=list(build.warnings)
+    )
+    with_stats = {r["match_id"] for r in build.rows("player_match_stats")}
+    for m in build.rows("matches"):
+        if m["status"] == "completed" and m["match_id"] not in with_stats:
+            report.warnings.append(f"match {m['source_record_id']}: completed but no player stats")
+
+    report.reconciliation = reconcile(build)
+    for rec in report.reconciliation:
+        where = f"match {rec.source_match_id} team {rec.team_id}"
+        if -SOURCE_TOLERANCE <= rec.unexplained < 0:
+            report.warnings.append(
+                f"{where}: player points + opponent errors exceed team points by "
+                f"{-rec.unexplained} (within source tolerance)"
+            )
+        elif rec.unexplained < 0:
+            report.errors.append(
+                f"{where}: player points + opponent errors exceed team points by {-rec.unexplained}"
+            )
+        elif rec.unexplained > UNEXPLAINED_WARN_THRESHOLD:
+            report.warnings.append(f"{where}: {rec.unexplained} unexplained points")
     return report

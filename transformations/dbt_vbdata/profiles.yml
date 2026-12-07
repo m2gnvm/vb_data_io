@@ -1,0 +1,17 @@
+# Local profile. `uv run vbdata dbt ...` sets the VBDATA_* variables to absolute
+# paths; the defaults work when running `dbt` from this folder.
+vbdata:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('VBDATA_GOLD_PATH', '../../data/gold/vbdata.duckdb') }}"
+      threads: 4
+      plugins:
+        # Silver sources are read from the Iceberg catalog via PyIceberg.
+        - module: iceberg
+          config:
+            catalog: vbdata
+            type: sql
+            uri: "{{ env_var('VBDATA_ICEBERG_URI', 'sqlite:///../../data/lakehouse/catalog.db') }}"
+            warehouse: "{{ env_var('VBDATA_ICEBERG_WAREHOUSE', 'file://../../data/lakehouse/warehouse') }}"

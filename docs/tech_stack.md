@@ -225,8 +225,8 @@ Catalog, Athena, Lambda and CloudFront are cents or free tier at this scale).
 - ADR-003: Self-hosted Airflow (LocalExecutor) instead of MWAA
 - ADR-004: PlusLiga per-match player stats from player season pages
 - ADR-005: DuckDB as primary engine; Spark only as an experiment
-- ADR-006: Player and team identity resolution
-- ADR-007: Handling source corrections with Iceberg snapshots
+- ADR-006: Canonical IDs and the source ID crosswalk (written)
+- ADR-007: Handling source corrections with snapshots and upserts (written)
 - ADR-008: Restricting LLM-generated SQL
 - ADR-009: Serverless serving (Lambda) instead of Fargate + ALB
 - ADR-010: Evidence.dev vs Streamlit for dashboards

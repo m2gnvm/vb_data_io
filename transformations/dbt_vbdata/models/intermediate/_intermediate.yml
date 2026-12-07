@@ -1,0 +1,16 @@
+version: 2
+
+models:
+  - name: int_team_matches
+    description: One row per team per completed match (two rows per match).
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [match_id, team_id]
+    columns:
+      - name: league_points
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1, 2, 3]
+                quote: false

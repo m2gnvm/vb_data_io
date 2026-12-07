@@ -1,7 +1,8 @@
 """Map PlusLiga source records to canonical models.
 
-IDs here are *provisional*, source-scoped (``pls-team-61``). The crosswalk to
-stable cross-source IDs (``map_source_team_id`` etc.) arrives in M2.
+Teams, players, matches and venues get canonical IDs from the
+:class:`~vbdata.identity.IdentityResolver` (``tm_…``, ``pl_…``); the source IDs
+are kept in the crosswalk. Competition and season IDs are readable constants.
 """
 
 from __future__ import annotations
@@ -9,31 +10,71 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from vbdata.connectors.plusliga.schemas import MatchPage, PlayerMatchRow, PlayerSeasonPage
-from vbdata.models import Match, MatchSet, MatchStatus, PlayerMatchStats
+from vbdata.connectors.plusliga import SOURCE_NAME
+from vbdata.connectors.plusliga.schemas import (
+    CareerEntry,
+    MatchPage,
+    PlayerMatchRow,
+    PlayerSeasonPage,
+)
+from vbdata.identity import IdentityResolver
+from vbdata.models import (
+    Competition,
+    Gender,
+    Match,
+    MatchSet,
+    MatchStatus,
+    PlayerMatchStats,
+    Position,
+)
 
-COMPETITION_ID = "plusliga"
+COMPETITION = Competition(
+    competition_id="plusliga", name="PlusLiga", country="POL", gender=Gender.MEN
+)
+
+# PLS position labels -> canonical positions.
+POSITIONS = {
+    "przyjmujący": Position.OUTSIDE_HITTER,
+    "atakujący": Position.OPPOSITE,
+    "rozgrywający": Position.SETTER,
+    "środkowy": Position.MIDDLE_BLOCKER,
+    "libero": Position.LIBERO,
+}
+
+_CAREER_TEAM = re.compile(r"/teams/id/(\d+)/tour/(\d+)")
 
 
 def season_id(start_year: int) -> str:
-    return f"plusliga-{start_year}"
+    return f"{COMPETITION.competition_id}-{start_year}"
 
 
-def team_id(source_id: int) -> str:
-    return f"pls-team-{source_id}"
+def position_from_label(label: str | None) -> Position | None:
+    return POSITIONS.get((label or "").strip().lower())
 
 
-def player_id(source_id: int) -> str:
-    return f"pls-player-{source_id}"
+def slug(text: str) -> str:
+    ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", ascii_text.lower()).strip("-")
 
 
-def match_id(source_id: int) -> str:
-    return f"pls-match-{source_id}"
+class PlsIds:
+    """Canonical IDs for PlusLiga entities."""
 
+    def __init__(self, resolver: IdentityResolver) -> None:
+        self.resolver = resolver
 
-def venue_id(name: str) -> str:
-    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
-    return "pls-venue-" + re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-")
+    def team(self, source_id: int, label: str | None = None) -> str:
+        return self.resolver.resolve("team", SOURCE_NAME, source_id, label)
+
+    def player(self, source_id: int, label: str | None = None) -> str:
+        return self.resolver.resolve("player", SOURCE_NAME, source_id, label)
+
+    def match(self, source_id: int) -> str:
+        return self.resolver.resolve("match", SOURCE_NAME, source_id)
+
+    def venue(self, name: str) -> str:
+        # PLS has no venue IDs; the slug of the venue name is the source ID.
+        return self.resolver.resolve("venue", SOURCE_NAME, slug(name), name)
 
 
 def match_status(page: MatchPage) -> MatchStatus:
@@ -43,34 +84,34 @@ def match_status(page: MatchPage) -> MatchStatus:
     return MatchStatus.COMPLETED if max(home, away) == 3 else MatchStatus.IN_PROGRESS
 
 
-def to_match(page: MatchPage, start_year: int) -> Match:
+def to_match(page: MatchPage, start_year: int, ids: PlsIds) -> Match:
     if page.start_time is None:
         raise ValueError(f"match {page.match_id} has no start time")
     status = match_status(page)
     played = status is not MatchStatus.SCHEDULED
     return Match(
-        match_id=match_id(page.match_id),
-        competition_id=COMPETITION_ID,
+        match_id=ids.match(page.match_id),
+        competition_id=COMPETITION.competition_id,
         season_id=season_id(start_year),
-        home_team_id=team_id(page.home_team_id),
-        away_team_id=team_id(page.away_team_id),
+        home_team_id=ids.team(page.home_team_id, page.home_team_name),
+        away_team_id=ids.team(page.away_team_id, page.away_team_name),
         match_date=page.start_time.date(),
         start_time=page.start_time,
         status=status,
-        venue_id=venue_id(page.venue.name) if page.venue else None,
+        venue_id=ids.venue(page.venue.name) if page.venue else None,
         phase=page.phase,
         round=page.round,
         home_sets_won=page.home_sets if played else None,
         away_sets_won=page.away_sets if played else None,
         attendance=page.attendance,
-        mvp_player_id=player_id(page.mvp_player_id) if page.mvp_player_id else None,
+        mvp_player_id=ids.player(page.mvp_player_id, page.mvp_name) if page.mvp_player_id else None,
     )
 
 
-def to_sets(page: MatchPage) -> list[MatchSet]:
+def to_sets(page: MatchPage, ids: PlsIds) -> list[MatchSet]:
     return [
         MatchSet(
-            match_id=match_id(page.match_id),
+            match_id=ids.match(page.match_id),
             set_number=row.set_number,
             home_points=row.home_points,
             away_points=row.away_points,
@@ -81,36 +122,41 @@ def to_sets(page: MatchPage) -> list[MatchSet]:
     ]
 
 
-_CAREER_TEAM = re.compile(r"/teams/id/(\d+)/tour/(\d+)")
+def career_stints(player: PlayerSeasonPage) -> list[tuple[int, CareerEntry]]:
+    """Career entries for this season, with the PLS team ID from the team link."""
+    stints = []
+    for entry in player.career:
+        found = _CAREER_TEAM.search(entry.team_url or "")
+        if found and int(found.group(2)) == player.tour_id:
+            stints.append((int(found.group(1)), entry))
+    return stints
 
 
 def player_team_for_match(
     player: PlayerSeasonPage, match: MatchPage, roster_team_ids: set[int]
 ) -> int | None:
-    """Which of the two teams in ``match`` the player represented.
+    """Which of the two teams in ``match`` the player represented (PLS team ID).
 
     Team pages only list the *current* roster, so a player who moved mid-season
-    is resolved with the dated stints in their career table (team URL contains
-    the team and season IDs). Falls back to roster membership.
+    is resolved with the dated stints in their career table. Falls back to
+    roster membership.
     """
     teams = {match.home_team_id, match.away_team_id}
-    stints = []
-    for entry in player.career:
-        found = _CAREER_TEAM.search(entry.team_url or "")
-        if found and int(found.group(2)) == player.tour_id:
-            stints.append((int(found.group(1)), entry.date_from, entry.date_to))
+    stints = career_stints(player)
 
     if match.start_time is not None:
         day = match.start_time.date()
         covering = {
             team
-            for team, start, end in stints
-            if team in teams and (start is None or start <= day) and (end is None or day <= end)
+            for team, entry in stints
+            if team in teams
+            and (entry.date_from is None or entry.date_from <= day)
+            and (entry.date_to is None or day <= entry.date_to)
         }
         if len(covering) == 1:
             return covering.pop()
 
-    candidates = teams & (roster_team_ids | {team for team, _, _ in stints})
+    candidates = teams & (roster_team_ids | {team for team, _ in stints})
     return candidates.pop() if len(candidates) == 1 else None
 
 
@@ -127,12 +173,12 @@ def _count_from_pct(total: int, pct: float | None) -> int | None:
 
 
 def to_player_match_stats(
-    row: PlayerMatchRow, source_player_id: int, source_team_id: int
+    row: PlayerMatchRow, source_player_id: int, source_team_id: int, ids: PlsIds
 ) -> PlayerMatchStats:
     return PlayerMatchStats(
-        match_id=match_id(row.match_id),
-        player_id=player_id(source_player_id),
-        team_id=team_id(source_team_id),
+        match_id=ids.match(row.match_id),
+        player_id=ids.player(source_player_id),
+        team_id=ids.team(source_team_id),
         sets_played=row.sets_played,
         points_total=row.points_total,
         serve_attempts=row.serve_total,

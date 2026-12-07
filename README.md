@@ -8,7 +8,7 @@ one canonical model, and builds analytics, match predictions and an AI
 assistant on top. It is built as an open lakehouse (S3 + Apache Iceberg,
 DuckDB, dbt, Airflow) designed to run for ~$5–30/month.
 
-> **Status:** M1: PlusLiga ingestion into a local Bronze layer.
+> **Status:** M2 — local lakehouse. PlusLiga 2024/25 flows Bronze → Silver (Iceberg) → Gold (dbt + DuckDB).
 
 ## Documentation
 
@@ -34,23 +34,43 @@ uv run pre-commit install    # run checks automatically before each commit
 uv run pytest                # run the tests
 ```
 
-## Ingest data
+## Run the pipeline
 
 ```bash
-uv run vbdata ingest plusliga --season 2024     # 2024/2025 into data/bronze (~9 min first time)
-uv run vbdata validate plusliga --season 2024   # schema checks + points reconciliation
+uv run vbdata ingest plusliga --season 2024     # 1. Bronze: raw pages (~9 min first time)
+uv run vbdata validate plusliga --season 2024   #    checks + points reconciliation
+uv run vbdata silver plusliga --season 2024     # 2. Silver: canonical Iceberg tables (upserts)
+uv run vbdata dbt build                          # 3. Gold: dbt models + 58 data tests in DuckDB
 ```
 
-- Raw pages are stored unchanged in
-  `data/bronze/source=plusliga/entity=<schedule|match|team_season|player_season>/`,
-  each with a `.meta.json` (URL, timestamp, run ID, checksums, parse status).
-- Every run writes a manifest to `data/bronze/_runs/source=plusliga/<run_id>.json`
-  with counts and failures. Exit code 1 means some pages failed. Re-running
-  retries them.
-- Re-runs are cheap. Pages are re-fetched only while results can still be
-  corrected (7 days after a match, `--refresh-days`), or with `--full-refresh`.
-  A new snapshot is written only when the parsed content changed.
-- Requests are sequential at 1 per second (`VBDATA_REQUEST_INTERVAL_S`).
+Then query Gold, for example from Python:
+
+```python
+import duckdb
+con = duckdb.connect("data/gold/vbdata.duckdb", read_only=True)
+con.sql("select position, team_name, wins, losses, league_points from marts.mart_standings")
+```
+
+| Layer | Where | What |
+|---|---|---|
+| Bronze | `data/bronze/` | Raw HTML snapshots + `.meta.json`, run manifests in `_runs/` |
+| Silver | `data/lakehouse/` | Iceberg tables in namespace `silver` (SQLite catalog + Parquet files) |
+| Gold | `data/gold/vbdata.duckdb` | dbt schemas `staging`, `intermediate`, `marts` |
+
+Gold marts: `dim_competition`, `dim_season`, `dim_team`, `dim_player`,
+`dim_venue`, `dim_date`, `bridge_team_season`, `bridge_player_team_season`,
+`map_source_team_id`, `map_source_player_id`, `fct_match`, `fct_set`,
+`fct_player_match_stats`, `mart_standings`, `mart_team_form`,
+`mart_player_season_stats`. Browse them with `uv run vbdata dbt docs generate`
+then `uv run vbdata dbt docs serve`.
+
+Notes:
+- Ingestion re-fetches pages only while results can still be corrected
+  (7 days after a match, `--refresh-days`) or with `--full-refresh`.
+  Requests are sequential at 1 per second (`VBDATA_REQUEST_INTERVAL_S`).
+- Every step is idempotent. Re-running with unchanged data writes nothing;
+  corrections create new Bronze and Iceberg snapshots (ADR-007).
+- Canonical IDs (`tm_…`, `pl_…`) and the source ID crosswalk: ADR-006.
 
 ## Development commands
 
@@ -70,8 +90,15 @@ uv add --dev <package>       # add a development dependency
 src/vbdata/          Python package
   models/            canonical Pydantic data contracts
   ingestion/         HTTP client (rate limit, retries) and Bronze store
-  connectors/        one package per source (plusliga/: urls, parsers, crawler, validation)
+  connectors/        one package per source (plusliga/: urls, parsers, crawler,
+                     normalize, silver build, validation)
+  lakehouse/         Iceberg catalog and Silver table specs / upsert writer
+  identity.py        canonical IDs and source ID crosswalk
+  pipelines.py       layer-to-layer steps (Bronze->Silver, dbt)
   cli.py             `vbdata` command
+transformations/dbt_vbdata/   dbt project (staging, intermediate, marts, tests)
+scripts/             demos
+tests/integration/   offline end-to-end pipeline test (fake site -> Gold)
 tests/unit/          fast tests, no network
 docs/                blueprint, stack, milestones, sources, metrics, ADRs
 data/                local lake (gitignored, created by pipelines)

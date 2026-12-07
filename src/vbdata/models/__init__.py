@@ -8,9 +8,12 @@ from vbdata.models.canonical import (
     MatchStatus,
     Player,
     PlayerMatchStats,
+    PlayerTeamSeason,
     Position,
     Season,
+    SourceIdMapping,
     Team,
+    TeamSeason,
     Venue,
 )
 
@@ -22,8 +25,11 @@ __all__ = [
     "MatchStatus",
     "Player",
     "PlayerMatchStats",
+    "PlayerTeamSeason",
     "Position",
     "Season",
+    "SourceIdMapping",
     "Team",
+    "TeamSeason",
     "Venue",
 ]

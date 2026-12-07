@@ -1,0 +1,34 @@
+version: 2
+
+models:
+  - name: mart_standings
+    description: Regular-season table per season (PlusLiga tie-break order).
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [season_id, team_id]
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [season_id, position]
+
+  - name: mart_team_form
+    description: >
+      Pre-match form per team and match. `form_*` columns only use earlier
+      matches, so they can be used as ML features without leakage.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [match_id, team_id]
+    columns:
+      - name: form_win_rate_last10
+        data_tests:
+          - not_null:
+              config:
+                where: "form_matches > 0"
+
+  - name: mart_player_season_stats
+    description: One row per player, team and season with totals and efficiencies.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [season_id, player_id, team_id]

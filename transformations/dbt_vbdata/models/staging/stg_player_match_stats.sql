@@ -1,0 +1,21 @@
+select
+    match_id,
+    player_id,
+    team_id,
+    sets_played,
+    points_total,
+    serve_attempts,
+    serve_errors,
+    service_aces,
+    reception_attempts,
+    reception_errors,
+    positive_receptions,
+    perfect_receptions,
+    attack_attempts,
+    attack_errors,
+    attack_blocked,
+    attack_kills,
+    block_points,
+    source_name,
+    source_record_id
+from {{ source('silver', 'player_match_stats') }}

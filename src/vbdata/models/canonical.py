@@ -135,6 +135,39 @@ class Player(CanonicalModel):
     height_cm: Annotated[int, Field(ge=120, le=250)] | None = None
 
 
+# ---------------------------------------------------------------- bridges
+
+
+class TeamSeason(CanonicalModel):
+    """A team's participation in a season, with that season's (sponsor) name."""
+
+    season_id: Id
+    team_id: Id
+    team_name: Name
+
+
+class PlayerTeamSeason(CanonicalModel):
+    """A player's roster membership in one team and season."""
+
+    season_id: Id
+    player_id: Id
+    team_id: Id
+    shirt_number: Annotated[int, Field(ge=0, le=99)] | None = None
+    position: Position | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+
+
+class SourceIdMapping(CanonicalModel):
+    """Crosswalk row: one source identifier -> one canonical identifier."""
+
+    entity_type: Annotated[str, StringConstraints(pattern=r"^(team|player|match|venue)$")]
+    source_name: Id
+    source_id: Id
+    canonical_id: Id
+    source_label: Name | None = None  # e.g. the source's team name when first seen
+
+
 # ------------------------------------------------------------------ facts
 
 

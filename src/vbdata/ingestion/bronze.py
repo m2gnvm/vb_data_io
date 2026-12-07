@@ -20,7 +20,7 @@ import hashlib
 import os
 import re
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -134,7 +134,16 @@ class BronzeStore:
             raise ValueError("payload_checksum does not match payload")
         directory = self.record_dir(meta.source_name, meta.entity_type, meta.source_record_id)
         directory.mkdir(parents=True, exist_ok=True)
-        stem = f"{_timestamp(meta.retrieved_at)}_{meta.payload_checksum[:12]}"
+        # File names order snapshots, so a new one must sort after the previous
+        # one even if both have the same timestamp (coarse or frozen clocks).
+        stamp = _timestamp(meta.retrieved_at)
+        previous = sorted(p.name for p in directory.glob("*.meta.json"))
+        if previous and stamp <= previous[-1].split("_", 1)[0]:
+            last = datetime.strptime(previous[-1].split("_", 1)[0], "%Y%m%dT%H%M%S%fZ").replace(
+                tzinfo=UTC
+            )
+            stamp = _timestamp(last + timedelta(microseconds=1))
+        stem = f"{stamp}_{meta.payload_checksum[:12]}"
         payload_path = directory / f"{stem}.{extension}"
         _atomic_write(payload_path, payload)
         _atomic_write(directory / f"{stem}.meta.json", meta.model_dump_json(indent=2).encode())

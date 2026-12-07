@@ -43,6 +43,17 @@ def test_write_and_read_latest(tmp_path: Path) -> None:
     assert len(list(store.record_dir("plusliga", "match", "1").glob("*.html"))) == 2
 
 
+def test_same_timestamp_snapshots_keep_write_order(tmp_path: Path) -> None:
+    """Regression: with equal timestamps the checksum decided the order, so an
+    older snapshot could be returned as the latest one."""
+    store = BronzeStore(tmp_path)
+    for payload in (b"zzz-first", b"aaa-second", b"mmm-third"):
+        store.write(make_meta(payload, at=T0), payload, "html")
+        latest = store.latest("plusliga", "match", "1")
+        assert latest is not None
+        assert latest.read_bytes() == payload
+
+
 def test_latest_of_unknown_record_is_none(tmp_path: Path) -> None:
     assert BronzeStore(tmp_path).latest("plusliga", "match", "42") is None
 

@@ -6,9 +6,13 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "beautifulsoup4>=4.15.0",
+    "dbt-core>=1.12.8",
+    "dbt-duckdb>=1.11.1",
+    "duckdb>=2.0.1",
     "httpx>=0.29.0",
     "lxml>=6.2.1",
     "pydantic>=2.7",
+    "pyiceberg[pyarrow,sql-sqlite]>=0.12.0",
     "structlog>=26.1.0",
     "tenacity>=9.2.1",
     "typer>=0.29.3",
@@ -63,6 +67,11 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+# No type stubs shipped for these libraries.
+module = ["pyarrow", "pyarrow.*", "dbt.*"]
+ignore_missing_imports = true
 
 [tool.pydantic-mypy]
 init_forbid_extra = true

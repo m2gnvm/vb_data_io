@@ -1,0 +1,74 @@
+version: 2
+
+models:
+  - name: stg_matches
+    description: One row per match. `phase` is normalized to regular_season / playoff / other.
+    columns:
+      - name: match_id
+        data_tests: [unique, not_null]
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [scheduled, in_progress, completed, postponed, cancelled]
+      - name: phase
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [regular_season, playoff, other]
+
+  - name: stg_match_sets
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [match_id, set_number]
+    columns:
+      - name: match_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_matches')
+                field: match_id
+
+  - name: stg_player_match_stats
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [match_id, player_id]
+    columns:
+      - name: match_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_matches')
+                field: match_id
+      - name: player_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_players')
+                field: player_id
+
+  - name: stg_players
+    columns:
+      - name: player_id
+        data_tests: [unique, not_null]
+      - name: position
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [OH, OPP, S, MB, L]
+
+  - name: stg_team_seasons
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [season_id, team_id]
+
+  - name: stg_source_id_map
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [entity_type, source_name, source_id]

@@ -9,7 +9,8 @@ import pytest
 from vbdata.connectors.plusliga import normalize
 from vbdata.connectors.plusliga.parsers import WARSAW
 from vbdata.connectors.plusliga.schemas import CareerEntry, MatchPage, PlayerSeasonPage, SetRow
-from vbdata.models import MatchStatus
+from vbdata.identity import IdentityResolver, mint_id
+from vbdata.models import MatchStatus, Position, SourceIdMapping
 
 
 def match(home: int, away: int, day: date, sets: tuple[int, int] | None = (3, 0)) -> MatchPage:
@@ -88,23 +89,48 @@ def test_roster_fallback_without_career() -> None:
 # ---------------------------------------------------------- canonical
 
 
+def ids() -> normalize.PlsIds:
+    return normalize.PlsIds(IdentityResolver())
+
+
 def test_completed_and_scheduled_status() -> None:
-    assert (
-        normalize.to_match(match(10, 20, date(2024, 10, 1)), 2024).status is MatchStatus.COMPLETED
-    )
-    scheduled = normalize.to_match(match(10, 20, date(2024, 10, 1), sets=None), 2024)
+    completed = normalize.to_match(match(10, 20, date(2024, 10, 1)), 2024, ids())
+    assert completed.status is MatchStatus.COMPLETED
+    scheduled = normalize.to_match(match(10, 20, date(2024, 10, 1), sets=None), 2024, ids())
     assert scheduled.status is MatchStatus.SCHEDULED
     assert scheduled.home_sets_won is None
 
 
-def test_provisional_ids() -> None:
-    m = normalize.to_match(match(10, 20, date(2024, 10, 1)), 2024)
-    assert (m.match_id, m.home_team_id, m.season_id) == (
-        "pls-match-1",
-        "pls-team-10",
-        "plusliga-2024",
+def test_canonical_ids_are_deterministic_and_recorded() -> None:
+    pls = ids()
+    m = normalize.to_match(match(10, 20, date(2024, 10, 1)), 2024, pls)
+    assert m.season_id == "plusliga-2024"
+    assert m.home_team_id == mint_id("team", "plusliga", 10)
+    assert m.home_team_id.startswith("tm_")
+    assert m.match_id.startswith("mt_")
+    # The same source ID always gives the same canonical ID.
+    assert normalize.to_match(match(10, 20, date(2024, 10, 1)), 2024, ids()) == m
+    mapped = {(x.entity_type, x.source_id) for x in pls.resolver.new_mappings}
+    assert {("team", "10"), ("team", "20"), ("match", "1")} <= mapped
+
+
+def test_existing_crosswalk_wins_over_minting() -> None:
+    """A team first mapped from another source keeps its canonical ID."""
+    existing = SourceIdMapping(
+        entity_type="team", source_name="plusliga", source_id="10", canonical_id="tm_from_cev"
     )
-    assert normalize.venue_id("Hala Łódź Sport-Arena") == "pls-venue-hala-odz-sport-arena"
+    pls = normalize.PlsIds(IdentityResolver([existing]))
+    assert normalize.to_match(match(10, 20, date(2024, 10, 1)), 2024, pls).home_team_id == (
+        "tm_from_cev"
+    )
+    assert ("team", "10") not in {(x.entity_type, x.source_id) for x in pls.resolver.new_mappings}
+
+
+def test_position_labels() -> None:
+    assert normalize.position_from_label("Przyjmujący") is Position.OUTSIDE_HITTER
+    assert normalize.position_from_label("ŚRODKOWY") is Position.MIDDLE_BLOCKER
+    assert normalize.position_from_label("Trener") is None
+    assert normalize.slug("Hala Łódź Sport-Arena") == "hala-odz-sport-arena"
 
 
 @pytest.mark.parametrize(

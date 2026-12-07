@@ -21,6 +21,16 @@ class Settings:
     def bronze_dir(self) -> Path:
         return self.data_dir / "bronze"
 
+    @property
+    def lakehouse_dir(self) -> Path:
+        """Iceberg catalog (SQLite) and warehouse for Silver tables."""
+        return self.data_dir / "lakehouse"
+
+    @property
+    def gold_path(self) -> Path:
+        """DuckDB database that dbt builds the Gold models into."""
+        return self.data_dir / "gold" / "vbdata.duckdb"
+
     @classmethod
     def from_env(cls) -> Settings:
         return cls(
