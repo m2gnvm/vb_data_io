@@ -36,7 +36,7 @@ first data source.
   rate limits, `robots.txt`, terms of use.
 - Canonical Pydantic models: `Competition`, `Season`, `Team`, `Player`,
   `Match`, `MatchSet`, `PlayerMatchStats`.
-- README with project goal and setup steps; ADR template + ADR-001, ADR-002.
+- README with project goal and setup steps; ADR template + ADR-001 to ADR-004.
 
 **Definition of done:**
 - `git clone` → `uv sync` → `uv run pytest` passes on a fresh machine.
@@ -51,12 +51,20 @@ first data source.
 
 **Build:**
 - `connectors/plusliga/`: HTTP client (HTTPX, timeouts, retries with
-  tenacity, polite rate limit, custom User-Agent), parsers, source schemas.
-- Bronze writer: one raw file per response under
-  `data/bronze/source=plusliga/entity=<x>/retrieved_date=<d>/…json`,
-  plus a metadata record: `source_name`, `source_record_id`, `entity_type`,
-  `retrieved_at`, `ingestion_run_id`, `payload_checksum`, `schema_version`,
-  `http_status`, `ingestion_status`.
+  tenacity, ≤ 1 request/second, custom User-Agent), parsers, source schemas.
+- Crawl per season ([ADR-004](architecture/decisions/004-plusliga-player-stats-source.md)):
+  1. schedule page → match IDs
+  2. match pages → set scores, durations, venue, phase, round, MVP
+  3. team season pages → rosters and player IDs
+  4. player season pages → per-match player stats and career history
+- Season → `tourId` mapping kept as config; find the first season that has
+  per-match player tables (between 2004/05 and 2014/15).
+- Bronze writer: raw HTML exactly as received, one file per page under
+  `data/bronze/source=plusliga/entity=<x>/retrieved_date=<d>/…html`,
+  plus a JSON metadata record: `source_name`, `source_record_id`, `entity_type`,
+  `source_url`, `retrieved_at`, `ingestion_run_id`, `payload_checksum`,
+  `schema_version`, `http_status`, `ingestion_status`.
+- Parsers (HTML → source schemas → canonical models) tested on saved pages.
 - Checksum-based change detection: unchanged payloads are skipped.
 - CLI: `uv run vbdata ingest plusliga --season 2024`.
 - Structured JSON logs (structlog) tagged with `ingestion_run_id`.
@@ -67,6 +75,9 @@ first data source.
 - Running the command twice creates no duplicate logical records.
 - A failed request is logged, visible, and retryable without corrupting state.
 - Malformed payloads fail validation with a clear error.
+- Reconciliation check passes for the ingested season: for every completed
+  match and team, team points ≥ its players' points + the opponent's serve
+  and attack errors (`uv run vbdata validate plusliga --season <year>`).
 
 ---
 
@@ -255,7 +266,7 @@ cost under control.
 - CloudWatch alarms on pipeline failures and stale data; alert to email.
 - Runbooks: failed ingestion, source format change, backfill, cost spike.
 - **Spark experiment:** re-implement one Silver job in PySpark against the
-  same Iceberg tables; benchmark vs DuckDB; write ADR-004 conclusion.
+  same Iceberg tables; benchmark vs DuckDB; write ADR-005 conclusion.
 - Iceberg table maintenance: snapshot expiry, compaction (scheduled asset).
 - Security review: IAM least privilege, public endpoints, secrets.
 - Cost review vs target; architecture diagram and ADRs up to date.

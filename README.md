@@ -8,7 +8,7 @@ one canonical model, and builds analytics, match predictions and an AI
 assistant on top. It is built as an open lakehouse (S3 + Apache Iceberg,
 DuckDB, dbt, Airflow) designed to run for ~$5–30/month.
 
-> **Status:** M0 — Foundation. No data is ingested yet.
+> **Status:** M1: PlusLiga ingestion into a local Bronze layer.
 
 ## Documentation
 
@@ -34,6 +34,24 @@ uv run pre-commit install    # run checks automatically before each commit
 uv run pytest                # run the tests
 ```
 
+## Ingest data
+
+```bash
+uv run vbdata ingest plusliga --season 2024     # 2024/2025 into data/bronze (~9 min first time)
+uv run vbdata validate plusliga --season 2024   # schema checks + points reconciliation
+```
+
+- Raw pages are stored unchanged in
+  `data/bronze/source=plusliga/entity=<schedule|match|team_season|player_season>/`,
+  each with a `.meta.json` (URL, timestamp, run ID, checksums, parse status).
+- Every run writes a manifest to `data/bronze/_runs/source=plusliga/<run_id>.json`
+  with counts and failures. Exit code 1 means some pages failed. Re-running
+  retries them.
+- Re-runs are cheap. Pages are re-fetched only while results can still be
+  corrected (7 days after a match, `--refresh-days`), or with `--full-refresh`.
+  A new snapshot is written only when the parsed content changed.
+- Requests are sequential at 1 per second (`VBDATA_REQUEST_INTERVAL_S`).
+
 ## Development commands
 
 ```bash
@@ -51,6 +69,9 @@ uv add --dev <package>       # add a development dependency
 ```text
 src/vbdata/          Python package
   models/            canonical Pydantic data contracts
+  ingestion/         HTTP client (rate limit, retries) and Bronze store
+  connectors/        one package per source (plusliga/: urls, parsers, crawler, validation)
+  cli.py             `vbdata` command
 tests/unit/          fast tests, no network
 docs/                blueprint, stack, milestones, sources, metrics, ADRs
 data/                local lake (gitignored, created by pipelines)

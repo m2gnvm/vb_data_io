@@ -223,10 +223,11 @@ Catalog, Athena, Lambda and CloudFront are cents or free tier at this scale).
 - ADR-001: Open lakehouse on S3 + Iceberg instead of a warehouse
 - ADR-002: Medallion architecture (Bronze / Silver / Gold)
 - ADR-003: Self-hosted Airflow (LocalExecutor) instead of MWAA
-- ADR-004: DuckDB as primary engine; Spark only as an experiment
-- ADR-005: Player and team identity resolution
-- ADR-006: Handling source corrections with Iceberg snapshots
-- ADR-007: Restricting LLM-generated SQL
-- ADR-008: Serverless serving (Lambda) instead of Fargate + ALB
-- ADR-009: Evidence.dev vs Streamlit for dashboards
-- ADR-010: Data licensing and what may be published (see `docs/sources/plusliga.md`)
+- ADR-004: PlusLiga per-match player stats from player season pages
+- ADR-005: DuckDB as primary engine; Spark only as an experiment
+- ADR-006: Player and team identity resolution
+- ADR-007: Handling source corrections with Iceberg snapshots
+- ADR-008: Restricting LLM-generated SQL
+- ADR-009: Serverless serving (Lambda) instead of Fargate + ALB
+- ADR-010: Evidence.dev vs Streamlit for dashboards
+- ADR-011: Data licensing and what may be published (see `docs/sources/plusliga.md`)

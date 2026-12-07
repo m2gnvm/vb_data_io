@@ -56,7 +56,7 @@ the Polish text, verify against the original):
 **Open action:** before M5 (public dashboards/API), email PLS asking for
 permission to publish derived statistics with attribution, or limit public
 pages to aggregated insights and link to the official site. Track as
-ADR-010 (data licensing and publication).
+ADR-011 (data licensing and publication).
 
 ## 4. Crawling policy for our connector
 
@@ -94,9 +94,9 @@ Base: `https://www.tauronliga.pl`
 | 2020/21 | 35 | … | … |
 | 2019/20 | 32 | 2000/01 | 1 |
 
-IDs are not consecutive (other competitions share the sequence). Only
-2026/27 = 53 was verified directly; confirm the rest when building M1 and
-store the mapping as config, not code.
+IDs are not consecutive (other competitions share the sequence). All values
+were read from the season selector on the schedule page (2026-12-03) and
+are kept in `src/vbdata/connectors/plusliga/urls.py`.
 
 ## 6. Data available
 
@@ -130,9 +130,20 @@ Columns per the legend:
 | Block | Pkt (block point), Wyblok (block touch allowing counter) |
 | Other | Obrona (dig), Asysta (assist) |
 
-**M1 decision needed:** parse the PDF (e.g. `pdfplumber`) or use the season
-player-stats HTML pages (aggregated, not per match). Start with match +
-set data from HTML; add player stats once the PDF layout is understood.
+Three places hold player statistics (investigated 2026-12-03):
+
+| Option | Where | Per match? | Format | Depth |
+|---|---|---|---|---|
+| A. Match report PDF | `/games/action/stats/id/{matchId}/...` | Yes, plus per-set team totals, rotation and attack-after-reception splits | VolleyStation report produced with "Microsoft Print to PDF": **no text layer**, needs OCR | Recent seasons |
+| B. Season stats listing | `/statsPlayers/tournament_1/{tourId}/...` | No, season totals only | HTML | 2000/01 → |
+| C. **Player season page** | `/players/id/{playerId}/tour/{tourId}.html` | **Yes, one row per match**, each linking to `/games/id/{matchId}.html` | HTML table, same columns as the legend above, plus a "Łącznie" (total) or "Średnia meczowa" (average) row | Verified for 2026/27 and 2014/15; **absent for 2004/05** |
+
+**Decision: option C** ([ADR-004](../architecture/decisions/004-plusliga-player-stats-source.md)).
+
+The player season page also has the player's career history (date range,
+position, shirt number, team), which feeds `dim_player` and
+`bridge_player_team_season`. Players are found through each team's season
+page (`/teams/tour/{tourId}/id/{teamId}/...`, ~14 players per team).
 
 ### Not available
 - Point-by-point / rally events — **do not create `fact_rally_event` from this source.**
@@ -140,11 +151,31 @@ set data from HTML; add player stats once the PDF layout is understood.
   `/ajax/urlApi`) used for live score refresh; they are undocumented and
   not a supported interface — do not depend on them.
 
-## 7. Historical depth
+## 7. Ingestion results
+
+2024/25 (`tourId` 47), first full run on 2026-12-03:
+
+| | |
+|---|---|
+| Requests | 533 (1 schedule, 264 matches, 16 teams, 252 players), 0 failures, ~9 min |
+| Bronze size | ~248 MB raw HTML (pages are ~0.5 MB each) |
+| Player-match rows | 5,504, all valid canonical records |
+| Reconciliation | 528 team-matches; unexplained points min -1, median 2, max 8 |
+| Known source issue | Match 1103826: Projekt Warszawa's explained points are 76, but set scores total 75 |
+| Re-run | 1 request (schedule only), no new snapshots |
+
+Lessons:
+- Team pages list only the **current** roster. Players who moved mid-season
+  (e.g. a libero who moved from team 18 to team 3 in December 2024) are
+  assigned to a team using the dated stints in their career table.
+- Raw HTML also contains a changing "latest games" widget, so snapshots are
+  deduplicated by a fingerprint of the *parsed* content, not the raw bytes.
+
+## 8. Historical depth
 Schedules and player stats go back to **2000/01** (`tourId=1`). Older
 seasons may have fewer statistics; verify coverage per season in M1.
 
-## 8. Mapping to canonical models
+## 9. Mapping to canonical models
 
 | Canonical | Source |
 |---|---|
@@ -155,10 +186,10 @@ seasons may have fewer statistics; verify coverage per season in M1.
 | `Match` | schedule listing + match page (phase, round, MVP) |
 | `MatchSet` | match page set table (duration → `duration_minutes`) |
 | `Player` | `playerId` → `map_source_player_id` |
-| `PlayerMatchStats` | match stats PDF (M1/M2) |
+| `PlayerMatchStats` | player season page, one row per match (ADR-004) |
 
-## 9. Open questions
+## 10. Open questions
 1. Get written permission from PLS for publishing derived statistics (before M5).
-2. Confirm all `tourId` values and how play-off rounds are labelled.
+2. ~~Confirm all `tourId` values~~ (done). Check how play-off rounds are labelled.
 3. Check PDF layout stability across seasons.
-4. Is attendance published anywhere (not seen on the sample match page)?
+4. ~~Is attendance published?~~ Yes: "Liczba widzów" on the match page.

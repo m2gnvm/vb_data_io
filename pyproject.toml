@@ -5,8 +5,17 @@ description = "VBdata.io - volleyball data intelligence platform. Turn every ral
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "beautifulsoup4>=4.15.0",
+    "httpx>=0.29.0",
+    "lxml>=6.2.1",
     "pydantic>=2.7",
+    "structlog>=26.1.0",
+    "tenacity>=9.2.1",
+    "typer>=0.29.3",
 ]
+
+[project.scripts]
+vbdata = "vbdata.cli:app"
 
 [dependency-groups]
 dev = [
@@ -29,6 +38,10 @@ packages = ["src/vbdata"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
+
+[tool.ruff.lint.per-file-ignores]
+# Synthetic HTML fixtures: long markup lines are clearer unwrapped.
+"tests/connectors/plusliga/pages.py" = ["E501"]
 
 [tool.ruff.lint]
 select = [
