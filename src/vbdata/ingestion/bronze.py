@@ -63,6 +63,12 @@ class Snapshot(BaseModel):
     meta: SnapshotMeta
     payload_path: Path
 
+    @property
+    def snapshot_id(self) -> str:
+        """Globally unique: ``<entity>/<record_id>/<file stem>``."""
+        stem = self.payload_path.name.split(".", 1)[0]
+        return f"{self.meta.entity_type}/{self.meta.source_record_id}/{stem}"
+
     def read_bytes(self) -> bytes:
         return self.payload_path.read_bytes()
 
@@ -116,6 +122,15 @@ class BronzeStore:
         if not metas:
             return None
         return self._load(metas[-1])
+
+    def iter_snapshots(self, source: str, entity: str) -> Iterator[Snapshot]:
+        """Every complete snapshot (all versions) of an entity type, oldest first per record."""
+        base = self.root / f"source={source}" / f"entity={entity}"
+        if not base.is_dir():
+            return
+        for directory in sorted(base.iterdir()):
+            for meta in sorted(directory.glob("*.meta.json")):
+                yield self._load(meta)
 
     def iter_latest(self, source: str, entity: str) -> Iterator[Snapshot]:
         """Latest snapshot of every record of an entity type."""

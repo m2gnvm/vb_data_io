@@ -1,4 +1,4 @@
-"""End-to-end tests: crawler -> Bronze -> validation, against a fake site."""
+"""Crawler tests: fake site -> Bronze snapshots (re-runs, failures, refresh policy)."""
 
 from __future__ import annotations
 
@@ -11,8 +11,6 @@ import pytest
 from tests.connectors.plusliga.fake_site import AFTER_SEASON, SEASON, TOUR, FakeSite
 from vbdata.connectors.plusliga import urls
 from vbdata.connectors.plusliga.crawler import PlusLigaCrawler
-from vbdata.connectors.plusliga.validate import validate_season
-from vbdata.identity import mint_id
 from vbdata.ingestion.bronze import BronzeStore
 from vbdata.ingestion.http import PoliteHttpClient
 
@@ -45,9 +43,9 @@ def test_first_run_ingests_whole_season(site: FakeSite, tmp_path: Path) -> None:
     assert manifest.counts["match.new"] == 2  # 1003 has not started
     assert manifest.counts["matches_not_started"] == 1
     assert manifest.counts["team_season.new"] == 2
-    assert manifest.counts["player_season.new"] == 4
-    assert manifest.http_requests == 9
-    assert len(snapshot_files(tmp_path)) == 9
+    assert manifest.counts["player_season.new"] == 5
+    assert manifest.http_requests == 10
+    assert len(snapshot_files(tmp_path)) == 10
     assert list((tmp_path / "_runs" / "source=plusliga").glob("*.json"))
 
 
@@ -69,8 +67,8 @@ def test_full_refresh_refetches_but_writes_nothing_new(site: FakeSite, tmp_path:
     crawl(site, tmp_path)[0].ingest_season(SEASON)
     before = snapshot_files(tmp_path)
     manifest = crawl(site, tmp_path, full_refresh=True)[0].ingest_season(SEASON)
-    assert manifest.http_requests == 9
-    assert manifest.counts["player_season.unchanged"] == 4
+    assert manifest.http_requests == 10
+    assert manifest.counts["player_season.unchanged"] == 5
     assert snapshot_files(tmp_path) == before
 
 
@@ -133,32 +131,3 @@ def test_missing_schedule_fails_the_run(site: FakeSite, tmp_path: Path) -> None:
     manifest_files = list((tmp_path / "_runs" / "source=plusliga").glob("*.json"))
     assert len(manifest_files) == 1
     assert '"status": "failed"' in manifest_files[0].read_text()
-
-
-# ------------------------------------------------------------- validation
-
-
-def test_validate_season_reconciles_points(site: FakeSite, tmp_path: Path) -> None:
-    crawl(site, tmp_path)[0].ingest_season(SEASON)
-    report = validate_season(BronzeStore(tmp_path), SEASON)
-
-    assert report.ok, report.errors
-    assert report.build.count("matches") == 2
-    assert report.build.count("player_match_stats") == 8
-    # Match 1001: Alpha 75 points = 60 player points + Beta's 6 errors + 9 other.
-    rec = {(r.source_match_id, r.team_id): r for r in report.reconciliation}
-    assert rec[(1001, mint_id("team", "plusliga", 10))].unexplained == 9
-    assert rec[(1001, mint_id("team", "plusliga", 20))].unexplained == 60 - 50 - 6
-
-
-def test_validate_flags_impossible_points(site: FakeSite, tmp_path: Path) -> None:
-    site.points[(1001, 201)] = 80  # more points than Beta scored
-    crawl(site, tmp_path)[0].ingest_season(SEASON)
-    report = validate_season(BronzeStore(tmp_path), SEASON)
-    assert not report.ok
-    assert any("exceed team points" in e for e in report.errors)
-
-
-def test_validate_without_data(tmp_path: Path) -> None:
-    report = validate_season(BronzeStore(tmp_path), SEASON)
-    assert not report.ok

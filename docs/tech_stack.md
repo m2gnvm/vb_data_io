@@ -102,7 +102,7 @@ an audit query shows both versions."
 
 | Tool | Use case |
 |---|---|
-| **dbt Core** | Silver → Gold modelling: `staging` → `intermediate` → `marts`. Tests (unique, not_null, relationships, accepted_values), docs, lineage. |
+| **dbt Core** | All transformations (ELT, ADR-005): `bronze` (typed views) → `silver` (canonical, incremental) → `gold` (star schema, SCD2, snapshots, marts); seeds for lookup data. Tests (unique, not_null, relationships, accepted_values), docs, lineage. |
 | **dbt-duckdb** | Local and CI target — whole dbt project runs with no cloud. |
 | **dbt-athena** | AWS target; materializes Gold as Iceberg tables. |
 | **sqlfluff** | SQL linting in CI. |
@@ -224,7 +224,7 @@ Catalog, Athena, Lambda and CloudFront are cents or free tier at this scale).
 - ADR-002: Medallion architecture (Bronze / Silver / Gold)
 - ADR-003: Self-hosted Airflow (LocalExecutor) instead of MWAA
 - ADR-004: PlusLiga per-match player stats from player season pages
-- ADR-005: DuckDB as primary engine; Spark only as an experiment
+- ADR-005: ELT: Python loads Bronze tables, dbt builds Silver and Gold; DuckDB local engine (written)
 - ADR-006: Canonical IDs and the source ID crosswalk (written)
 - ADR-007: Handling source corrections with snapshots and upserts (written)
 - ADR-008: Restricting LLM-generated SQL

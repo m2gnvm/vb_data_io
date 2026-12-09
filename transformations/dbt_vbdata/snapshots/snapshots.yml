@@ -1,0 +1,11 @@
+snapshots:
+  - name: snap_players
+    description: >
+      SCD Type 2 history of player attributes in TRANSACTION time: a new row
+      is written by `dbt snapshot` / `dbt build` whenever a checked column
+      differs from the current row (e.g. a corrected height or a new position).
+    relation: ref('silver_players')
+    config:
+      unique_key: player_id
+      strategy: check
+      check_cols: [full_name, birth_date, position, height_cm]

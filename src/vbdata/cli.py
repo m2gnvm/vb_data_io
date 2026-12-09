@@ -9,14 +9,14 @@ from typing import Annotated
 import typer
 
 from vbdata.config import Settings
+from vbdata.connectors.plusliga.bronze_tables import load_bronze_tables
 from vbdata.connectors.plusliga.crawler import PlusLigaCrawler
 from vbdata.connectors.plusliga.urls import SeasonRef
-from vbdata.connectors.plusliga.validate import validate_season
 from vbdata.ingestion.bronze import BronzeStore
 from vbdata.ingestion.http import PoliteHttpClient
 from vbdata.lakehouse.catalog import open_catalog
 from vbdata.logs import configure_logging
-from vbdata.pipelines import load_plusliga_season, run_dbt
+from vbdata.pipelines import run_dbt
 
 app = typer.Typer(help="VBdata.io - turn every rally into intelligence.", no_args_is_help=True)
 
@@ -70,43 +70,28 @@ def ingest(
 
 
 @app.command()
-def validate(source: Source, season: SeasonOpt) -> None:
-    """Validate ingested seasons against canonical schemas and reconcile points."""
-    store = BronzeStore(Settings.from_env().bronze_dir)
-    ok = True
-    for year in season:
-        report = validate_season(store, SeasonRef.from_start_year(year))
-        typer.echo("\n".join(report.summary_lines()))
-        ok = ok and report.ok
-    raise typer.Exit(code=0 if ok else 1)
-
-
-@app.command()
-def silver(source: Source, season: SeasonOpt) -> None:
-    """Load seasons from Bronze into Silver Iceberg tables (upserts)."""
+def load(source: Source) -> None:
+    """Parse Bronze snapshots into Bronze Iceberg tables (append-only, idempotent)."""
     settings = Settings.from_env()
-    store = BronzeStore(settings.bronze_dir)
-    catalog = open_catalog(settings.lakehouse_dir)
-    ok = True
-    for year in season:
-        load = load_plusliga_season(store, catalog, SeasonRef.from_start_year(year))
-        typer.echo(f"{source.value} {load.season} -> Silver")
-        for r in load.results:
-            typer.echo(
-                f"  {r.table:<22} rows={r.rows_in:<6} inserted={r.inserted:<6} updated={r.updated}"
-            )
-        for error in load.errors[:20]:
-            typer.echo(f"  ERROR {error}")
-        typer.echo(f"  errors: {len(load.errors)}, warnings: {len(load.warnings)}")
-        ok = ok and not load.errors
-    raise typer.Exit(code=0 if ok else 1)
+    report = load_bronze_tables(
+        BronzeStore(settings.bronze_dir), open_catalog(settings.lakehouse_dir)
+    )
+    typer.echo(
+        f"{source.value}: {report.snapshots_loaded} snapshots loaded, "
+        f"{report.snapshots_skipped} already loaded or unparseable"
+    )
+    for r in report.results:
+        typer.echo(f"  bronze.{r.table:<30} rows={r.rows_in:<6} appended={r.appended}")
+    for error in report.errors[:20]:
+        typer.echo(f"  ERROR {error}")
+    raise typer.Exit(code=1 if report.errors else 0)
 
 
 @app.command(
     context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
 )
 def dbt(ctx: typer.Context) -> None:
-    """Run dbt against the local lakehouse, e.g. `vbdata dbt build` (the default)."""
+    """Run dbt (Silver and Gold) against the local lakehouse, e.g. `vbdata dbt build`."""
     settings = Settings.from_env()
     args = ctx.args or ["build"]
     ok = run_dbt(args, settings.lakehouse_dir, settings.gold_path)

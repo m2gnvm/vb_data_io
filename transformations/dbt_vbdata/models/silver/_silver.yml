@@ -1,0 +1,171 @@
+version: 2
+
+models:
+  - name: silver_competitions
+    columns:
+      - name: competition_id
+        data_tests: [unique, not_null]
+
+  - name: silver_seasons
+    columns:
+      - name: season_id
+        data_tests: [unique, not_null]
+
+  - name: silver_teams
+    description: One row per canonical team.
+    columns:
+      - name: team_id
+        data_tests: [unique, not_null]
+
+  - name: silver_team_seasons
+    description: A team in a season, with that season's (sponsor) name.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [season_id, team_id]
+    columns:
+      - name: team_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('silver_teams')
+                field: team_id
+
+  - name: silver_venues
+    columns:
+      - name: venue_id
+        data_tests: [unique, not_null]
+
+  - name: silver_players
+    description: One row per canonical player; attributes from the most recent season.
+    columns:
+      - name: player_id
+        data_tests: [unique, not_null]
+      - name: full_name
+        data_tests: [not_null]
+      - name: position
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [OH, OPP, S, MB, L]
+
+  - name: silver_player_team_seasons
+    description: A player's membership of a team in a season (dated when known).
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [season_id, player_id, team_id]
+
+  - name: silver_matches
+    description: >
+      One row per match from the newest match page. Incremental
+      (delete+insert on match_id). The contract enforces names and types.
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: match_id
+        data_type: varchar
+        constraints:
+          - type: not_null
+        data_tests: [unique]
+      - name: competition_id
+        data_type: varchar
+      - name: season_id
+        data_type: varchar
+        data_tests: [not_null]
+      - name: home_team_id
+        data_type: varchar
+        constraints:
+          - type: not_null
+      - name: away_team_id
+        data_type: varchar
+        constraints:
+          - type: not_null
+      - name: venue_id
+        data_type: varchar
+      - name: match_date
+        data_type: date
+        data_tests: [not_null]
+      - name: start_time
+        data_type: timestamp with time zone
+      - name: status
+        data_type: varchar
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [scheduled, in_progress, completed, postponed, cancelled]
+      - name: source_phase
+        data_type: varchar
+      - name: phase
+        data_type: varchar
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [regular_season, playoff, other]
+      - name: round
+        data_type: integer
+      - name: home_sets_won
+        data_type: integer
+      - name: away_sets_won
+        data_type: integer
+      - name: attendance
+        data_type: integer
+      - name: mvp_player_id
+        data_type: varchar
+      - name: source_name
+        data_type: varchar
+      - name: source_match_id
+        data_type: varchar
+      - name: _loaded_at
+        data_type: timestamp with time zone
+
+  - name: silver_match_sets
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [match_id, set_number]
+    columns:
+      - name: match_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('silver_matches')
+                field: match_id
+
+  - name: silver_player_match_stats
+    description: >
+      One player in one match. Incremental (delete+insert on the player season
+      page). team_id is resolved from dated career stints, then rosters.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [match_id, player_id]
+    columns:
+      - name: match_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('silver_matches')
+                field: match_id
+      - name: player_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('silver_players')
+                field: player_id
+      - name: team_id
+        description: NULL means the team could not be resolved (a data error).
+        data_tests: [not_null]
+
+  - name: silver_source_id_map
+    description: Source ID -> canonical ID for teams, players, matches and venues.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [entity_type, source_name, source_id]
+    columns:
+      - name: canonical_id
+        data_tests: [not_null]

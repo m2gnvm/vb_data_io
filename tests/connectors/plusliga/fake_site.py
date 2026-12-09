@@ -25,10 +25,16 @@ class FakeSite:
         self.failing: set[str] = set()
         self.requests: Counter[str] = Counter()
         # points per (match, player): Alpha wins both matches.
+        # Player 301 moves from Beta to Alpha on 16 Sep: he plays match 1001
+        # (13 Sep) for Beta and match 1002 (20 Sep) for Alpha, but the team
+        # pages only list him on Alpha's (current) roster.
         self.points = {
-            (1001, 101): 40, (1001, 102): 20, (1001, 201): 30, (1001, 202): 20,
+            (1001, 101): 40, (1001, 102): 20, (1001, 201): 30, (1001, 202): 15,
+            (1001, 301): 5,
             (1002, 101): 35, (1002, 102): 25, (1002, 201): 25, (1002, 202): 20,
+            (1002, 301): 5,
         }  # fmt: skip
+        self.heights = {101: 198, 102: 190, 201: 201, 202: 185, 301: 194}
 
     def pages(self) -> dict[str, str]:
         schedule = pages.schedule_page(
@@ -46,21 +52,38 @@ class FakeSite:
                 pages.MatchInfo(1002, BETA, ALPHA, when="20.09.2024, 18:00", sets=[(20, 25)] * 3)
             ),
             urls.team_season_url(TOUR, 10): pages.team_page(
-                TOUR, "Team Alpha", [(101, "Jan Alfa", 7, "Przyjmujący"), (102, "Ola Alfa", 2, "S")]
+                TOUR,
+                "Team Alpha",
+                [
+                    (101, "Jan Alfa", 7, "Przyjmujący"),
+                    (102, "Ola Alfa", 2, "S"),
+                    (301, "Tomasz Transfer", 11, "Libero"),
+                ],
             ),
             urls.team_season_url(TOUR, 20): pages.team_page(
                 TOUR, "Team Beta", [(201, "Jan Beta", 9, "Atakujący"), (202, "Ola Beta", 3, "S")]
             ),
         }
-        for pid in (101, 102, 201, 202):
+        careers = {
+            301: [
+                (20, "Team Beta", "01.09.2024", "15.09.2024"),
+                (10, "Team Alpha", "16.09.2024", "30.05.2025"),
+            ]
+        }
+        for pid in (101, 102, 201, 202, 301):
             rows = [
                 pages.StatsRow(mid, points=self.points[(mid, pid)])
                 for mid in (1001, 1002)
                 if (mid, pid) in self.points
             ]
-            team_id = 10 if pid < 200 else 20
+            team_id = 10 if pid < 200 or pid == 301 else 20
             site[urls.player_season_url(TOUR, pid)] = pages.player_page(
-                f"P{pid}", "T", rows, team_id=team_id
+                f"P{pid}",
+                "T",
+                rows,
+                team_id=team_id,
+                height=self.heights[pid],
+                career=careers.get(pid),
             )
         return site
 

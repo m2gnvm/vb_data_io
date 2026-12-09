@@ -14,9 +14,11 @@ Use three layers:
 
 | Layer | Content | Format | Rules |
 |---|---|---|---|
-| **Bronze** | Raw responses exactly as received + ingestion metadata (run ID, checksum, URL, timestamp, schema version) | JSON / HTML / PDF files | Immutable, append-only |
-| **Silver** | Canonical entities (`vbdata.models`), deduplicated, source IDs mapped to stable internal IDs | Iceberg | Source-independent; keeps lineage columns |
-| **Gold** | Facts and dimensions with documented grain, metrics | Iceberg (dbt) | Only layer read by dashboards, API, ML, AI |
+| **Bronze** | Raw responses exactly as received + ingestion metadata (run ID, checksum, URL, timestamp, schema version); then the same pages parsed into **Bronze tables** with the source's own fields | HTML files + Iceberg tables | Immutable, append-only, every version |
+| **Silver** | Canonical entities: canonical IDs, newest version of each page, business rules (dbt `silver_*`) | dbt models (DuckDB locally; Iceberg/Snowflake in the cloud) | Source-independent; keeps lineage columns |
+| **Gold** | Facts, dimensions, bridges, SCD2 history and marts with documented grain (dbt) | dbt models | Only layer read by dashboards, API, ML, AI |
+
+Since ADR-005 (ELT), Python builds Bronze only and dbt builds Silver and Gold.
 
 ## Alternatives considered
 - **Transform on ingest (no raw layer)** — less storage, but a parser bug or

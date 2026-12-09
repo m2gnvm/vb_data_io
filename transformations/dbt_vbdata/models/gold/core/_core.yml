@@ -1,0 +1,194 @@
+version: 2
+
+models:
+  - name: dim_competition
+    description: One row per competition.
+    columns:
+      - name: competition_id
+        data_tests: [unique, not_null]
+
+  - name: dim_season
+    description: One row per season of a competition.
+    columns:
+      - name: season_id
+        data_tests: [unique, not_null]
+      - name: competition_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_competition')
+                field: competition_id
+
+  - name: dim_team
+    description: >
+      One row per canonical team. `team_name` is the latest season's name;
+      per-season (sponsor) names are in bridge_team_season.
+    columns:
+      - name: team_id
+        data_tests: [unique, not_null]
+      - name: team_name
+        data_tests: [not_null]
+
+  - name: dim_team_history
+    description: >
+      SCD Type 2: one row per version of a team's name (valid time, by season).
+      `team_sk` is the surrogate key used by fct_match.
+    columns:
+      - name: team_sk
+        data_tests: [unique, not_null]
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [team_id, version]
+
+  - name: dim_player_history
+    description: >
+      SCD Type 2 from the dbt snapshot snap_players (transaction time).
+      Exactly one current row per player.
+    columns:
+      - name: player_sk
+        data_tests: [unique, not_null]
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [player_id, valid_from]
+
+  - name: dim_player
+    description: One row per canonical player, with latest team and position.
+    columns:
+      - name: player_id
+        data_tests: [unique, not_null]
+      - name: position
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [OH, OPP, S, MB, L]
+
+  - name: dim_venue
+    columns:
+      - name: venue_id
+        data_tests: [unique, not_null]
+
+  - name: dim_date
+    description: One row per calendar day covering all seasons.
+    columns:
+      - name: date_day
+        data_tests: [unique, not_null]
+
+  - name: bridge_team_season
+    description: One team participating in one season, with that season's name.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [season_id, team_id]
+
+  - name: bridge_player_team_season
+    description: >
+      One player's roster membership in a team and season. A player who moved
+      mid-season has one row per team, with date_from / date_to.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [season_id, player_id, team_id]
+    columns:
+      - name: team_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_team')
+                field: team_id
+
+  - name: map_source_team_id
+    description: Crosswalk from source team IDs to canonical team IDs.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [source_name, source_team_id]
+
+  - name: map_source_player_id
+    description: Crosswalk from source player IDs to canonical player IDs.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [source_name, source_player_id]
+
+  - name: fct_match
+    description: "Grain: one row per match."
+    columns:
+      - name: match_id
+        data_tests: [unique, not_null]
+      - name: season_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_season')
+                field: season_id
+      - name: home_team_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_team')
+                field: team_id
+      - name: away_team_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_team')
+                field: team_id
+      - name: match_date
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: home_team_sk
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_team_history')
+                field: team_sk
+      - name: away_team_sk
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_team_history')
+                field: team_sk
+      - name: venue_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_venue')
+                field: venue_id
+
+  - name: fct_set
+    description: "Grain: one row per set in a match."
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [match_id, set_number]
+
+  - name: fct_player_match_stats
+    description: >
+      Grain: one player in one match. Metrics are NULL when their denominator
+      is zero (see docs/metrics/metrics.md).
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [match_id, player_id]
+    columns:
+      - name: player_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_player')
+                field: player_id
+      - name: team_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_team')
+                field: team_id

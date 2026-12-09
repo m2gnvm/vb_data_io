@@ -12,7 +12,7 @@ from pathlib import Path
 from pyiceberg.catalog import Catalog, load_catalog
 
 CATALOG_NAME = "vbdata"
-SILVER = "silver"
+BRONZE = "bronze"  # Python writes Bronze tables; dbt builds Silver and Gold (ADR-005)
 
 
 def catalog_properties(lakehouse_dir: Path) -> dict[str, str]:
@@ -27,5 +27,5 @@ def catalog_properties(lakehouse_dir: Path) -> dict[str, str]:
 def open_catalog(lakehouse_dir: Path) -> Catalog:
     (lakehouse_dir / "warehouse").mkdir(parents=True, exist_ok=True)
     catalog = load_catalog(CATALOG_NAME, **catalog_properties(lakehouse_dir))
-    catalog.create_namespace_if_not_exists(SILVER)
+    catalog.create_namespace_if_not_exists(BRONZE)
     return catalog

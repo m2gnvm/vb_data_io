@@ -1,0 +1,36 @@
+version: 2
+
+seeds:
+  - name: competitions
+    description: Competitions known to the platform.
+    columns:
+      - name: competition_id
+        data_tests: [unique, not_null]
+
+  - name: plusliga_seasons
+    description: >
+      PLS tourId -> season start year. Must match SEASON_TOUR_IDS in
+      src/vbdata/connectors/plusliga/urls.py (checked by a Python test).
+    config:
+      column_types: {tour_id: integer, start_year: integer}
+    columns:
+      - name: tour_id
+        data_tests: [unique, not_null]
+
+  - name: position_map
+    description: Source position labels (lower case) -> canonical positions.
+    columns:
+      - name: position
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [OH, OPP, S, MB, L]
+
+  - name: id_overrides
+    description: >
+      Manual identity merges (ADR-006). A row maps a source ID to an existing
+      canonical ID instead of minting a new one, e.g. a CEV team that is the
+      same club as a PlusLiga team. Reviewed in git like code.
+    config:
+      column_types:
+        {entity_type: varchar, source_name: varchar, source_id: varchar, canonical_id: varchar}

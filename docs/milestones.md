@@ -11,7 +11,7 @@ the next milestone until the current one's *Definition of done* holds.
 |---|---|---|---|
 | M0 | Foundation | Reproducible repo, source researched, contracts defined | uv, Ruff, pytest, pre-commit, Pydantic |
 | M1 | First connector | Real PlusLiga data in Bronze, idempotent | HTTPX, tenacity, structlog |
-| M2 | Local lakehouse | Silver Iceberg + Gold dbt models, queryable locally | PyIceberg, DuckDB, Polars, dbt |
+| M2 | Local lakehouse | Bronze Iceberg tables + dbt Silver/Gold, queryable locally | PyIceberg, DuckDB, dbt (ELT, SCD2, snapshots) |
 | M3 | Orchestration | Whole pipeline runs as Airflow DAGs with checks | Airflow 3, Astronomer Cosmos |
 | M4 | AWS lakehouse | Same pipeline on S3 + Glue + Athena, via Terraform | S3, Glue Catalog, Athena, Terraform, OIDC |
 | M5 | Serving | Public dashboards and API | Evidence.dev, FastAPI, Lambda |
@@ -77,34 +77,39 @@ first data source.
 - Malformed payloads fail validation with a clear error.
 - Reconciliation check passes for the ingested season: for every completed
   match and team, team points ≥ its players' points + the opponent's serve
-  and attack errors (`uv run vbdata validate plusliga --season <year>`).
+  and attack errors (dbt test `assert_player_points_reconcile`).
 
 ---
 
-## M2 — Local lakehouse (Silver + Gold)
+## M2 — Local lakehouse (Bronze tables, Silver, Gold)
 
-**Goal:** turn raw data into trustworthy, analytics-ready tables on a laptop.
+**Goal:** turn raw data into trustworthy, analytics-ready tables on a laptop,
+using ELT: Python extracts and loads, dbt transforms (ADR-005).
 
 **Build:**
 - Local Iceberg catalog (PyIceberg SQL catalog on SQLite) and warehouse dir.
-- Silver jobs (Polars/DuckDB → PyIceberg): normalize Bronze into canonical
-  tables `competitions`, `seasons`, `teams`, `players`, `matches`, `sets`,
-  `player_match_stats`; deduplicate; upsert on natural keys.
-- Identity mapping tables: `map_source_team_id`, `map_source_player_id`
-  with stable internal IDs.
-- dbt project (`dbt-duckdb`): `staging` → `intermediate` → `marts`:
-  `dim_competition`, `dim_season`, `dim_team`, `dim_player`, `dim_date`,
-  `fct_match`, `fct_set`, `fct_player_match_stats`, `mart_team_form`.
-- dbt tests: unique, not_null, relationships, accepted_values (positions),
-  custom test "sets won match set scores".
-- Metric definitions documented once (attack efficiency, serve efficiency,
-  positive reception %), with explicit zero-denominator handling.
-- `docs/data-dictionary/` generated from dbt docs.
+- `vbdata load`: parse Bronze HTML snapshots into **Bronze Iceberg tables**
+  (`bronze.plusliga_*`), append-only, every version, lineage columns.
+- dbt project (`dbt-duckdb`, Iceberg sources via the `iceberg` plugin):
+  - `bronze`: typed views, `_is_latest` per page.
+  - `silver`: canonical entities. Canonical IDs via macro + `id_overrides`
+    seed (ADR-006), team resolution for mid-season transfers, incremental
+    `silver_matches` / `silver_match_sets` / `silver_player_match_stats`,
+    contract on `silver_matches`.
+  - `gold`: `dim_competition`, `dim_season`, `dim_team`, `dim_player`,
+    `dim_venue`, `dim_date`, bridges, `map_source_*`, `fct_match`, `fct_set`,
+    `fct_player_match_stats`, SCD2 `dim_team_history` and
+    `dim_player_history` (dbt snapshot), `mart_standings`, `mart_team_form`,
+    `mart_player_season_stats`.
+  - Seeds: competitions, season mapping, position mapping, ID overrides.
+- dbt tests: unique, not_null, relationships, accepted_values, composite keys,
+  business rules (set score, points reconciliation, SCD2 no overlaps).
+- Metric definitions documented once, as macros, with zero-denominator handling.
 
 **Definition of done:**
 - `dbt build` passes locally and in CI (DuckDB target).
-- A correction in a re-ingested match updates Silver; the previous value is
-  visible through Iceberg time travel.
+- A correction in a re-ingested page is appended to Bronze (old version kept)
+  and reaches Silver through an incremental run.
 - Example analytical queries in DuckDB (standings, top attackers) return
   sensible results.
 

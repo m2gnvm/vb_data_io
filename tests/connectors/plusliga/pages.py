@@ -199,18 +199,30 @@ def player_page(
     rows: list[StatsRow],
     header: str = HEADER,
     team_id: int = 10,
+    height: int = 198,
+    career: list[tuple[int, str, str, str]] | None = None,
 ) -> str:
-    profile = """<div class="row">
+    """``career``: (team_id, team_name, date_from, date_to) stints in season 47;
+    defaults to one stint at ``team_id`` for the whole season."""
+    profile = f"""<div class="row">
      <div class="number">Data urodzenia: <span><h3>03.06.2000</h3></span></div>
      <div class="number">Pozycja: <span><h3>Przyjmujący</h3></span></div>
-     <div class="number">Wzrost: <span><h3>198</h3></span></div>
+     <div class="number">Wzrost: <span><h3>{height}</h3></span></div>
      <div class="number">Waga: <span><h3>86</h3></span></div>
      <div class="number">Zasięg z wyskoku do ataku: <span><h3>350</h3></span></div></div>"""
-    career = f"""<table><thead><tr><th>data od</th><th>do</th><th>Pozycja</th><th>Numer</th>
-      <th>Drużyna</th></tr></thead><tbody><tr><td><small>11.09.2024</small></td>
-      <td><small>30.05.2025</small></td><td><small>Przyjmujący</small></td><td>7</td>
-      <td><a href="https://www.tauronliga.pl/teams/id/{team_id}/tour/47.html">{team}</a></td></tr>
-      </tbody></table>"""
+    stints = career or [(team_id, team, "11.09.2024", "30.05.2025")]
+    career_rows = "".join(
+        f"""<tr><td><small>{start}</small></td><td><small>{end}</small></td>
+      <td><small>Przyjmujący</small></td><td>7</td>
+      <td><a href="https://www.tauronliga.pl/teams/id/{tid}/tour/47.html">{name}</a></td></tr>"""
+        for tid, name, start, end in stints
+    )
+    # A stint in another league whose tour ID collides with ours must be ignored.
+    career_rows += """<tr><td><small>01.09.2020</small></td><td><small>31.05.2021</small></td>
+      <td><small>Libero</small></td><td>9</td>
+      <td><a href="https://www.tauron1liga.pl/teams/id/20/tour/47.html">Other league</a></td></tr>"""
+    career_table = f"""<table><thead><tr><th>data od</th><th>do</th><th>Pozycja</th><th>Numer</th>
+      <th>Drużyna</th></tr></thead><tbody>{career_rows}</tbody></table>"""
     records = """<table><tbody><tr><td></td><td>Najwyższa liczba punktów</td><td>20</td>
       <td><a href="/games/id/1.html">vs</a></td></tr></tbody></table>"""
     body_rows = "".join(_stats_row(r) for r in rows)
@@ -223,5 +235,5 @@ def player_page(
     )
     return _page(
         f'<h1 class="title">Zawodnicy</h1><h1>{full_name}</h1><h2>{team}</h2>'
-        f'<h2 class="title">KARIERA</h2>{profile}{career}{records}{matches}'
+        f'<h2 class="title">KARIERA</h2>{profile}{career_table}{records}{matches}'
     )

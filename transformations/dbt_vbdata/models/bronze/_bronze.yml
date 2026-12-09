@@ -1,0 +1,39 @@
+version: 2
+
+models:
+  - name: brz_plusliga__schedule
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [_snapshot_id, match_id]
+  - name: brz_plusliga__matches
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [_snapshot_id]
+  - name: brz_plusliga__match_sets
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [_snapshot_id, set_number]
+  - name: brz_plusliga__team_seasons
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [_snapshot_id]
+  - name: brz_plusliga__team_rosters
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [_snapshot_id, player_id]
+  - name: brz_plusliga__players
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [_snapshot_id]
+  - name: brz_plusliga__player_careers
+  - name: brz_plusliga__player_match_stats
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [_snapshot_id, match_id]

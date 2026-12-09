@@ -1,35 +1,52 @@
 name: vbdata
-version: "0.2.0"
+version: "0.3.0"
 config-version: 2
 profile: vbdata
 
 model-paths: ["models"]
 macro-paths: ["macros"]
 test-paths: ["tests"]
+seed-paths: ["seeds"]
+snapshot-paths: ["snapshots"]
 target-path: target
 clean-targets: ["target", "dbt_packages", "logs"]
 
 flags:
   send_anonymous_usage_stats: false
 
-# Iceberg sources are loaded into the DuckDB schema "silver" on first use.
-# Create it up front, or parallel threads race to create it.
+# Bronze Iceberg tables are loaded into the DuckDB schema "bronze_lake" on
+# first use. Create it up front, or parallel threads race to create it.
 on-run-start:
-  - "create schema if not exists silver"
+  - "create schema if not exists bronze_lake"
 
 vars:
   # Allowed gap (points) when reconciling player stats with set scores;
   # PLS data is occasionally off by one point (see docs/sources/plusliga.md).
   reconciliation_tolerance: 2
 
+# Layers (ADR-005):
+#   bronze  typed views over the Bronze Iceberg tables, one per source table
+#   silver  canonical entities: canonical IDs, latest version, business rules
+#   gold    star schema (dims, facts, bridges) and analytics marts
 models:
   vbdata:
-    staging:
-      +schema: staging
+    bronze:
+      +schema: bronze
       +materialized: view
-    intermediate:
-      +schema: intermediate
-      +materialized: view
-    marts:
-      +schema: marts
+    silver:
+      +schema: silver
       +materialized: table
+    gold:
+      +schema: gold
+      +materialized: table
+      intermediate:
+        +schema: intermediate
+        +materialized: view
+
+seeds:
+  vbdata:
+    +schema: seeds
+
+snapshots:
+  vbdata:
+    +schema: snapshots

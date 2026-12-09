@@ -1,6 +1,6 @@
-# ADR-007: Handling source corrections with snapshots and upserts
+# ADR-007: Handling source corrections and history
 
-- **Status:** Accepted
+- **Status:** Accepted (revised 2026-12-08 for ELT, see ADR-005)
 - **Date:** 2026-12-07
 
 ## Context
@@ -10,32 +10,30 @@ need the current truth for analytics, the history of what changed, and
 re-runs that do not create duplicates.
 
 ## Decision
-Corrections are handled at both storage layers:
 
-| Layer | Mechanism |
-|---|---|
-| Bronze | Immutable snapshots. A new snapshot is written only when the *parsed* content fingerprint changes. Pages are re-fetched for 7 days after a match (`--refresh-days`). |
-| Silver | Iceberg **upserts** on natural keys (`match_id`, `(match_id, player_id)`, …). Unchanged rows create no snapshot. Changed rows create a new Iceberg snapshot, and the previous one stays readable with `scan(snapshot_id=…)` (time travel). |
-| Gold | Rebuilt by dbt from current Silver. |
+| Layer | Mechanism | Kind of history |
+|---|---|---|
+| Bronze HTML | Immutable snapshots. A new one is written only when the *parsed* content fingerprint changes. Pages are re-fetched for 7 days after a match (`--refresh-days`) | every version of every page |
+| Bronze tables (Iceberg) | **Append-only**. Every snapshot's rows are kept, tagged with `_snapshot_id` and `_retrieved_at`. Loading is idempotent per snapshot | every version, **queryable in SQL**; Iceberg snapshots per load |
+| Silver (dbt) | Takes the newest version of each page (`_is_latest`). Large models are **incremental**: only pages loaded since the last run are processed, and `delete+insert` replaces their previous rows | current truth |
+| Gold (dbt) | `dim_team_history` (SCD2 by season, *valid time*) and the `snap_players` dbt snapshot → `dim_player_history` (SCD2, *transaction time*) | versions of names and attributes |
 
-Validation (`vbdata validate`, dbt test `assert_player_points_reconcile`)
-tolerates gaps of up to 2 points between player stats and set scores, and
-reports them as warnings.
+Validation is done with dbt tests, including `assert_player_points_reconcile`
+with a ±2 point tolerance for source inconsistencies.
 
 ## Alternatives considered
-- **Overwrite tables on every run:** simple, but there is no change history,
-  and every run produces a new snapshot even when nothing changed.
-- **SCD type 2 columns (valid_from / valid_to) in Silver:** this gives a full
-  history in SQL, but adds complexity to every table. Iceberg snapshots give
-  the same audit capability for free. SCD2 can be added in Gold if
-  "as of" analytics are needed.
-- **Treat completed matches as immutable:** this contradicts observed
-  provider behaviour.
+- **Overwrite everything each run:** simple, but no history and no audit trail.
+- **Upsert Silver Iceberg tables in Python (first M2 version):** history via
+  Iceberg time travel, but the logic lived in Python (see ADR-005).
+- **SCD2 columns on every Silver table:** adds complexity everywhere. The
+  append-only Bronze tables already keep all versions.
+- **Treat completed matches as immutable:** this contradicts observed provider behaviour.
 
 ## Consequences
-- Positive: idempotent pipeline, cheap re-runs, and an auditable history of
-  corrections in both Bronze and Silver.
-- Negative: snapshots accumulate over time, so Iceberg snapshot expiry and
-  compaction are needed (M9).
-- Known limitation: a record that disappears from the source is not deleted
-  from Silver. Add tombstones if a provider removes matches.
+- Positive: idempotent pipeline, cheap re-runs, and a full audit trail in
+  plain SQL (`select … from bronze.brz_plusliga__player_match_stats order by _retrieved_at`).
+- Negative: Bronze tables grow with every changed page, so they need
+  compaction and snapshot expiry later (M9). Incremental Silver models need
+  `dbt build --full-refresh` after logic changes.
+- Known limitation: a record that disappears from the source (e.g. a deleted
+  match) is not removed from Silver.

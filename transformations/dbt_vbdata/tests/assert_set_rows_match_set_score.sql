@@ -4,7 +4,7 @@ with won as (
         match_id,
         count(*) filter (where home_points > away_points and not is_golden_set) as home_sets,
         count(*) filter (where away_points > home_points and not is_golden_set) as away_sets
-    from {{ ref('stg_match_sets') }}
+    from {{ ref('silver_match_sets') }}
     group by match_id
 )
 

@@ -1,0 +1,29 @@
+version: 2
+
+sources:
+  - name: bronze_lake
+    description: >
+      Bronze Iceberg tables written by `vbdata load` (Python): PlusLiga pages
+      parsed into rows exactly as the source has them, append-only, every
+      version kept, with lineage columns (_snapshot_id, _retrieved_at, ...).
+      Read through the dbt-duckdb `iceberg` plugin (PyIceberg).
+    meta:
+      plugin: iceberg
+      iceberg_table: "bronze.{identifier}"
+    tables:
+      - name: plusliga_schedule
+        description: One row per match on a season's schedule page, per page version.
+      - name: plusliga_matches
+        description: One row per match page version.
+      - name: plusliga_match_sets
+        description: One row per set on a match page version.
+      - name: plusliga_team_seasons
+        description: One row per team season page version.
+      - name: plusliga_team_rosters
+        description: One row per player on a team season page version.
+      - name: plusliga_players
+        description: One row per player season page version (profile).
+      - name: plusliga_player_careers
+        description: One row per career stint on a player season page version.
+      - name: plusliga_player_match_stats
+        description: One row per match on a player season page version.
