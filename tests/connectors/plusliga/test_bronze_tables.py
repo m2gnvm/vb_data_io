@@ -119,6 +119,15 @@ def test_season_seed_matches_crawler_mapping() -> None:
         assert seed == dict(league.season_tour_ids), league.key
 
 
+def test_sources_seed_matches_leagues() -> None:
+    """Every league is a source; gender keeps identity matching within one gender."""
+    with (DBT_PROJECT_DIR / "seeds" / "sources.csv").open() as f:
+        rows = {r["source_name"]: r for r in csv.DictReader(f)}
+    assert set(rows) == set(LEAGUES)
+    for league in LEAGUES.values():
+        assert rows[league.key]["gender"] == league.gender
+
+
 def test_site_seed_matches_league_hosts() -> None:
     """Career links are attributed to a league by host (pls_sites seed)."""
     with (DBT_PROJECT_DIR / "seeds" / "pls_sites.csv").open() as f:

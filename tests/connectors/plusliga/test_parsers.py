@@ -135,6 +135,20 @@ def test_team_page_roster() -> None:
     assert team.roster[1].position_label == "Libero"
 
 
+def test_team_page_roster_with_polish_player_links() -> None:
+    # The women's site links players as /zawodnicy/id/<id>/tour/<tour>.
+    html = pages.team_page(54, "Volley Ladies", [(3276, "Ola", 5, "Przyjmująca")], "zawodnicy")
+    team = parse_team_season(html, tour_id=54, team_id=1)
+    assert [(r.player_id, r.position_label) for r in team.roster] == [(3276, "Przyjmująca")]
+
+
+def test_team_page_without_players_is_an_error() -> None:
+    # An empty roster means the markup changed; silently crawling no players
+    # is worse than failing.
+    with pytest.raises(ParseError, match="no players"):
+        parse_team_season(pages.team_page(47, "Team Alpha", []), tour_id=47, team_id=10)
+
+
 # ----------------------------------------------------------------- player
 
 

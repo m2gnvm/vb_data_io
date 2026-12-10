@@ -15,7 +15,15 @@ import duckdb
 import httpx
 import pytest
 
-from tests.connectors.plusliga.fake_site import AFTER_SEASON, SEASON, T1, T1_SEASON, FakeSite
+from tests.connectors.plusliga.fake_site import (
+    AFTER_SEASON,
+    SEASON,
+    T1,
+    T1_SEASON,
+    W_SEASON,
+    FakeSite,
+    W,
+)
 from vbdata.connectors.plusliga.bronze_tables import load_bronze_tables
 from vbdata.connectors.plusliga.crawler import PlusLigaCrawler
 from vbdata.connectors.plusliga.urls import LEAGUES, PLUSLIGA
@@ -39,7 +47,7 @@ class Lake:
         client = PoliteHttpClient(
             "test", min_interval_s=0, transport=httpx.MockTransport(site.handler)
         )
-        for league, season in ((PLUSLIGA, SEASON), (T1, T1_SEASON)):
+        for league, season in ((PLUSLIGA, SEASON), (T1, T1_SEASON), (W, W_SEASON)):
             crawler = PlusLigaCrawler(
                 client,
                 self.bronze,
@@ -86,19 +94,23 @@ def test_gold_standings(built: Lake) -> None:
         "from gold.mart_standings where season_id = 'tauron1liga-2024' order by position"
     )
     assert rows == [(1, "Alpha Juniors", 3), (2, "Delta Club", 0)]
+    rows = built.query(
+        "select position, team_name, league_points "
+        "from gold.mart_standings where season_id = 'tauronligakobiet-2024' order by position"
+    )
+    assert rows == [(1, "Alpha Ladies", 3), (2, "Omega Ladies", 0)]
 
 
 def test_layers_and_counts(built: Lake) -> None:
-    assert built.query("select count(*) from silver.silver_matches") == [(3,)]
-    assert built.query("select count(*) from gold.fct_set") == [(9,)]
-    assert built.query("select count(*) from gold.fct_player_match_stats") == [(14,)]
-    # 5 PlusLiga + 4 TAURON 1. Liga players, one of them the same person
-    assert built.query("select count(*) from gold.dim_player") == [(8,)]
-    assert built.query("select count(*) from gold.map_source_team_id") == [(4,)]
-    assert built.query("select competition_id, tier from gold.dim_competition order by tier") == [
-        ("plusliga", 1),
-        ("tauron1liga", 2),
-    ]
+    assert built.query("select count(*) from silver.silver_matches") == [(4,)]
+    assert built.query("select count(*) from gold.fct_set") == [(12,)]
+    assert built.query("select count(*) from gold.fct_player_match_stats") == [(16,)]
+    # 5 PlusLiga + 4 TAURON 1. Liga (one is PlusLiga's P102) + 2 women
+    assert built.query("select count(*) from gold.dim_player") == [(10,)]
+    assert built.query("select count(*) from gold.map_source_team_id") == [(6,)]
+    assert built.query(
+        "select competition_id, gender, tier from gold.dim_competition order by gender, tier"
+    ) == [("plusliga", "men", 1), ("tauron1liga", "men", 2), ("tauronligakobiet", "women", 1)]
 
 
 def test_sql_and_python_mint_the_same_ids(built: Lake) -> None:
@@ -107,7 +119,7 @@ def test_sql_and_python_mint_the_same_ids(built: Lake) -> None:
         "from silver.silver_source_id_map where entity_type in ('team', 'player', 'match') "
         "and not (source_name = 'tauron1liga' and entity_type = 'player' and source_id = '602')"
     )
-    assert {r[1] for r in rows} == {"plusliga", "tauron1liga"}
+    assert {r[1] for r in rows} == {"plusliga", "tauron1liga", "tauronligakobiet"}
     for entity, source, source_id, canonical in rows:
         assert canonical == mint_id(str(entity), str(source), str(source_id))
 
@@ -124,6 +136,19 @@ def test_same_player_in_two_leagues_has_one_id(built: Lake) -> None:
         "group by 1 order by 1"
     ) == [("plusliga-2024",), ("tauron1liga-2024",)]
     assert built.query(f"select count(*) from gold.dim_player where player_id = '{p102}'") == [(1,)]
+
+
+def test_identity_never_crosses_genders(built: Lake) -> None:
+    """Women's player 801 shares name and birth date with men's P101: not merged."""
+    assert built.query(
+        "select count(*) from silver.silver_identity_overrides "
+        "where source_name = 'tauronligakobiet'"
+    ) == [(0,)]
+    women_p101 = mint_id("player", "tauronligakobiet", 801)
+    assert built.query(
+        f"select count(*) from gold.dim_player where player_id = '{women_p101}'"
+    ) == [(1,)]
+    assert women_p101 != mint_id("player", "plusliga", 101)
 
 
 def test_team_merge_candidates_are_proposed_not_applied(built: Lake) -> None:
@@ -159,9 +184,9 @@ def test_scd2_team_keys_on_facts(built: Lake) -> None:
     rows = built.query(
         "select count(*), count(home_team_sk), count(away_team_sk) from gold.fct_match"
     )
-    assert rows == [(3, 3, 3)]
+    assert rows == [(4, 4, 4)]
     assert built.query("select count(*), bool_and(is_current) from gold.dim_team_history") == [
-        (4, True)
+        (6, True)
     ]
 
 
@@ -178,7 +203,7 @@ def test_rerun_idempotent_and_correction_flows_through(tmp_path: Path) -> None:
     lake = Lake(tmp_path)
     site = FakeSite()
     lake.ingest(site)
-    assert lake.load() == 18  # PlusLiga 10 pages + TAURON 1. Liga 8 pages
+    assert lake.load() == 24  # PlusLiga 10 pages + TAURON 1. Liga 8 + women's league 6
     lake.dbt_build()
     assert lake.load() == 0  # nothing new in Bronze: nothing appended
 
@@ -217,10 +242,11 @@ def test_new_identity_match_repoints_rows_built_earlier(tmp_path: Path) -> None:
     """
     lake = Lake(tmp_path)
     lake.ingest(FakeSite())
-    # As on a fresh Dagster start: every league's loader runs, PlusLiga with
-    # nothing to load yet, which creates its (empty) Bronze tables.
-    empty = load_bronze_tables(BronzeStore(tmp_path / "empty"), lake.catalog, PLUSLIGA)
-    assert empty.snapshots_loaded == 0
+    # As on a fresh Dagster start: every league's loader runs; the others have
+    # nothing to load yet, which creates their (empty) Bronze tables.
+    for other in ("plusliga", "tauronligakobiet"):
+        empty = load_bronze_tables(BronzeStore(tmp_path / "empty"), lake.catalog, LEAGUES[other])
+        assert empty.snapshots_loaded == 0
     lake.load(("tauron1liga",))
     lake.dbt_build()
     t1_id, p102 = mint_id("player", "tauron1liga", 602), mint_id("player", "plusliga", 102)

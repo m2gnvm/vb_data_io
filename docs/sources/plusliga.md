@@ -227,3 +227,18 @@ Seasons available in the selector (2026-12-10): 2018/19 (31) to 2026/27 (55).
 - Career tables on each site link to team pages on *both* sites. Stints are
   attributed to a league by the link's host (`pls_sites` seed).
 - Same terms of use as PlusLiga: private, non-commercial analysis.
+
+## TAURON Liga Kobiet (women's top tier)
+
+`https://www.tauronligakobiet.pl`: the same PLS software. robots.txt allows
+all, and the PlusLiga parser reads it unchanged. Tour IDs come from the shared
+sequence (2026/27 = 54); seasons 2008/09–2026/27 are in the selector. 12 teams
+in 2026/27. Positions use feminine labels (przyjmująca, atakująca,
+rozgrywająca, środkowa); `position_map` has both forms. It is a separate
+source with `gender = women`: identity is never matched with the men's leagues.
+
+**Player links are Polish:** rosters and MVPs link to
+`/zawodnicy/id/<id>/tour/<tour>` instead of `/players/id/…`. Both URLs serve
+the same page, so the crawler keeps requesting `/players/…`, and the parser
+accepts both link forms. The first crawl found no players because of this:
+team pages parsed with an empty roster. An empty roster is now a parse error.

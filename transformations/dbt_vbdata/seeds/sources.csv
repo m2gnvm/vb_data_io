@@ -1,3 +1,4 @@
-source_name,source_label,priority
-plusliga,PlusLiga (tauronliga.pl),1
-tauron1liga,TAURON 1. Liga (tauron1liga.pl),2
+source_name,source_label,priority,gender
+plusliga,PlusLiga (tauronliga.pl),1,men
+tauron1liga,TAURON 1. Liga (tauron1liga.pl),2,men
+tauronligakobiet,TAURON Liga Kobiet (tauronligakobiet.pl),3,women

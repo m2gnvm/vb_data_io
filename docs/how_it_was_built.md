@@ -1123,7 +1123,28 @@ expressions can never be captured.
 Lesson: SQL macros that wrap correlated subqueries need **hygienic names**,
 just like macros in any language.
 
-### 17.5 Test it end to end
+### 17.5 A third league: women's TAURON Liga Kobiet
+
+With the `League` abstraction in place, the women's top tier was a config
+entry plus seeds. The new concept was **gender**. Women's and men's clubs
+share cities (and sometimes names), and two players of different genders can
+share a name and birth date. The `sources` seed gained a `gender` column, and
+both identity paths stay within one gender: player matching groups by
+(name, birth date, gender), and team candidates only pair same-gender
+sources. The fake site's women's league includes a trap, a player with
+exactly the name and birth date of a men's player, and the test asserts
+the two are *not* merged. The site also uses feminine position labels
+(przyjmująca, rozgrywająca), so `position_map` covers both forms.
+
+The first crawl "succeeded" but fetched **no player pages**. The women's site
+links players as `/zawodnicy/id/…` (Polish) instead of `/players/id/…`, so
+team pages parsed with an **empty roster**, and the crawler, which discovers
+players from rosters, had nothing to fetch. Two fixes: the parser accepts
+both link forms, and an empty roster is now a `ParseError`. A strict parser
+should fail on "impossible" results, not only on missing elements. A team
+with zero players is impossible.
+
+### 17.6 Test it end to end
 
 The fake site now serves a small 1. Liga too. Player 602 on the 1. Liga site
 is "P102", the same name and birth date as PlusLiga player 102, and the

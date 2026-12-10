@@ -4,7 +4,7 @@ sources:
   - name: bronze_lake
     description: >
       Bronze Iceberg tables written by `vbdata load` (Python), one set per PLS league
-      (plusliga_*, tauron1liga_*): pages
+      (plusliga_*, tauron1liga_*, tauronligakobiet_*): pages
       parsed into rows exactly as the source has them, append-only, every
       version kept, with lineage columns (_snapshot_id, _retrieved_at, ...).
       Read through the dbt-duckdb `iceberg` plugin (PyIceberg).
@@ -44,3 +44,19 @@ sources:
         description: "TAURON 1. Liga: One row per career stint on a player season page version."
       - name: tauron1liga_player_match_stats
         description: "TAURON 1. Liga: One row per match on a player season page version."
+      - name: tauronligakobiet_schedule
+        description: "TAURON Liga Kobiet: One row per match on a season's schedule page, per page version."
+      - name: tauronligakobiet_matches
+        description: "TAURON Liga Kobiet: One row per match page version."
+      - name: tauronligakobiet_match_sets
+        description: "TAURON Liga Kobiet: One row per set on a match page version."
+      - name: tauronligakobiet_team_seasons
+        description: "TAURON Liga Kobiet: One row per team season page version."
+      - name: tauronligakobiet_team_rosters
+        description: "TAURON Liga Kobiet: One row per player on a team season page version."
+      - name: tauronligakobiet_players
+        description: "TAURON Liga Kobiet: One row per player season page version (profile)."
+      - name: tauronligakobiet_player_careers
+        description: "TAURON Liga Kobiet: One row per career stint on a player season page version."
+      - name: tauronligakobiet_player_match_stats
+        description: "TAURON Liga Kobiet: One row per match on a player season page version."

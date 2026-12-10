@@ -8,7 +8,7 @@ one canonical model, and builds analytics, match predictions and an AI
 assistant on top. It is built as an open lakehouse (S3 + Apache Iceberg,
 DuckDB, dbt, Dagster) designed to run for ~$5–30/month.
 
-> **Status:** M3 done, plus BI dashboards and a second league. Dagster crawls PlusLiga and TAURON 1. Liga nightly and keeps Bronze (HTML + Iceberg tables) → Silver → Gold (dbt + DuckDB) → dashboards up to date, with one identity for clubs and players across leagues.
+> **Status:** M3 done, plus BI dashboards and a second league. Dagster crawls PlusLiga, TAURON 1. Liga and TAURON Liga Kobiet (women) nightly and keeps Bronze (HTML + Iceberg tables) → Silver → Gold (dbt + DuckDB) → dashboards up to date, with one identity for clubs and players across leagues.
 
 ## Documentation
 
@@ -40,6 +40,7 @@ uv run pytest                # run the tests
 ```bash
 uv run vbdata ingest plusliga --season 2024     # 1. Extract: raw pages into Bronze (~9 min first time)
 uv run vbdata ingest tauron1liga --season 2024  #    same for TAURON 1. Liga (second tier)
+uv run vbdata ingest tauronligakobiet --season 2024  # and TAURON Liga Kobiet (women)
 uv run vbdata load plusliga                     # 2. Load: parse pages into Bronze Iceberg tables
 uv run vbdata load tauron1liga
 uv run vbdata dbt build                         # 3. Transform: dbt Silver + Gold, snapshot, tests

@@ -1,5 +1,6 @@
 -- Review list for cross-league team merges (ADR-010): pairs of teams from
--- different sources whose names share a distinctive word (usually the city).
+-- different sources of the same gender whose names share a distinctive word
+-- (usually the city). Women's and men's clubs are never candidates.
 -- Sponsor names change every season, so teams are merged by a reviewed row in
 -- the id_overrides seed, never automatically. already_merged shows the state.
 with names as (
@@ -9,9 +10,11 @@ with names as (
 ),
 
 tokens as (
-    select distinct source_name, source_team_id, team_name, token
-    from names, unnest(string_split({{ slug('team_name') }}, '-')) as t(token)
-    where length(token) >= 4
+    select distinct n.source_name, n.source_team_id, n.team_name, t.token, s.gender
+    from names as n
+    join {{ ref('sources') }} as s using (source_name),
+        unnest(string_split({{ slug('n.team_name') }}, '-')) as t(token)
+    where length(t.token) >= 4
 ),
 
 distinctive as (
@@ -29,7 +32,7 @@ pairs as (
         list(distinct a.token order by a.token) as shared_words
     from tokens as a
     join tokens as b
-        on a.token = b.token and a.source_name < b.source_name
+        on a.token = b.token and a.source_name < b.source_name and a.gender = b.gender
     join distinctive as d on d.token = a.token
     group by all
 )

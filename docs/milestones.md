@@ -260,7 +260,9 @@ cost under control.
   connector is reused with a `League` config; own Bronze tables, assets and
   schedule). Identity resolution across sources: automatic player matches and
   reviewed team merges (ADR-010).
-- Third connector: one international source (CEV Champions League or FIVB),
+- ✅ Third PLS source: **TAURON Liga Kobiet** (women's top tier). Identity is
+  matched only within one gender (ADR-010).
+- Next connector: one international source (CEV Champions League or FIVB),
   using the same identity mechanism.
 - Optionally migrate load logic to **dlt** if it reduces custom code.
 - Local streaming lab: **Redpanda** in Docker; a replay producer that emits

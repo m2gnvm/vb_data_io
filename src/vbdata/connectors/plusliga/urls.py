@@ -5,7 +5,8 @@ structure), each with its own ID space for teams, players and matches:
 
 * PlusLiga: ``plusliga.pl`` permanently redirects to ``tauronliga.pl``; we
   request the final URLs directly to avoid an extra redirect per page.
-* TAURON 1. Liga (second tier): ``tauron1liga.pl``.
+* TAURON 1. Liga (men's second tier): ``tauron1liga.pl``.
+* TAURON Liga Kobiet (women's top tier): ``tauronligakobiet.pl``.
 
 Each league is a separate *source* (its own Bronze tables and canonical-ID
 namespace). Clubs and players that move between leagues are merged in dbt
@@ -38,6 +39,14 @@ TAURON1LIGA_SEASON_TOUR_IDS: dict[int, int] = {
 }  # fmt: skip
 
 
+# TAURON Liga Kobiet (women's top tier), from its season selector (2026-12-10).
+TAURONLIGAKOBIET_SEASON_TOUR_IDS: dict[int, int] = {
+    2008: 10, 2009: 12, 2010: 14, 2011: 16, 2012: 18, 2013: 20, 2014: 22,
+    2015: 24, 2016: 26, 2017: 28, 2018: 30, 2019: 33, 2020: 36, 2021: 39,
+    2022: 42, 2023: 45, 2024: 48, 2025: 50, 2026: 54,
+}  # fmt: skip
+
+
 @dataclass(frozen=True)
 class League:
     """A league site on the PLS platform."""
@@ -46,6 +55,7 @@ class League:
     name: str
     base_url: str
     season_tour_ids: Mapping[int, int]
+    gender: str = "men"  # identity is only matched within one gender
 
     @property
     def hosts(self) -> frozenset[str]:
@@ -61,7 +71,16 @@ PLUSLIGA = League("plusliga", "PlusLiga", BASE_URL, SEASON_TOUR_IDS)
 TAURON1LIGA = League(
     "tauron1liga", "TAURON 1. Liga", "https://www.tauron1liga.pl", TAURON1LIGA_SEASON_TOUR_IDS
 )
-LEAGUES: dict[str, League] = {league.key: league for league in (PLUSLIGA, TAURON1LIGA)}
+TAURONLIGAKOBIET = League(
+    "tauronligakobiet",
+    "TAURON Liga Kobiet",
+    "https://www.tauronligakobiet.pl",
+    TAURONLIGAKOBIET_SEASON_TOUR_IDS,
+    gender="women",
+)
+LEAGUES: dict[str, League] = {
+    league.key: league for league in (PLUSLIGA, TAURON1LIGA, TAURONLIGAKOBIET)
+}
 
 
 @dataclass(frozen=True)

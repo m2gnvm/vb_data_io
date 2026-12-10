@@ -5,7 +5,7 @@ title: Players
 Season leaderboards. Efficiency rankings only include players with enough attempts. Looking for someone? See the [player directory](/players/directory).
 
 ```sql leagues
-select distinct competition_id, competition_name, tier from vbdata.seasons order by tier
+select distinct competition_id, competition_name, league_order from vbdata.seasons order by league_order
 ```
 
 ```sql seasons
@@ -17,7 +17,7 @@ where competition_id = '${inputs.league.value}'
 order by start_year desc
 ```
 
-<Dropdown data={leagues} name=league value=competition_id label=competition_name title="League" order="tier" />
+<Dropdown data={leagues} name=league value=competition_id label=competition_name title="League" order="league_order" />
 <Dropdown data={seasons} name=season value=start_year label=season_years title="Season" order="start_year desc" />
 
 ```sql selected
@@ -28,7 +28,7 @@ from vbdata.seasons as s
 where s.competition_id = '${inputs.league.value}'
     and s.start_year = coalesce(
         (select start_year from ${seasons}
-            where cast(start_year as varchar) = '${inputs.season.value}'),
+            where cast(start_year as integer) = try_cast('${inputs.season.value}' as integer)),
         (select max(start_year) from ${seasons})
     )
 ```

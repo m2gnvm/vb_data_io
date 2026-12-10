@@ -24,6 +24,7 @@ app = typer.Typer(help="VBdata.io - turn every rally into intelligence.", no_arg
 class Source(StrEnum):
     PLUSLIGA = "plusliga"
     TAURON1LIGA = "tauron1liga"
+    TAURONLIGAKOBIET = "tauronligakobiet"
 
 
 SeasonOpt = Annotated[

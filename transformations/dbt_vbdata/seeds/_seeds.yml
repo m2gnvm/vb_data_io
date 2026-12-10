@@ -27,14 +27,20 @@ seeds:
 
   - name: sources
     description: >
-      Source systems and their priority for identity resolution: when the same
+      Source systems, their priority for identity resolution (when the same
       player is found in several sources, the canonical ID is minted from the
-      highest-priority source (lowest number).
+      highest-priority source, lowest number) and gender (identity is only
+      matched within one gender).
     columns:
       - name: source_name
         data_tests: [unique, not_null]
       - name: priority
         data_tests: [unique, not_null]
+      - name: gender
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [men, women]
 
   - name: position_map
     description: Source position labels (lower case) -> canonical positions.

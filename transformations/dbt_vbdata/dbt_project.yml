@@ -21,7 +21,7 @@ on-run-start:
 
 vars:
   # PLS league sites loaded into Bronze (same schema); Silver unions them.
-  pls_sources: [plusliga, tauron1liga]
+  pls_sources: [plusliga, tauron1liga, tauronligakobiet]
   # Allowed gap (points) when reconciling player stats with set scores;
   # PLS data is occasionally off by one point (see docs/sources/plusliga.md).
   reconciliation_tolerance: 2
@@ -48,6 +48,9 @@ models:
 seeds:
   vbdata:
     +schema: seeds
+    # Seeds are tiny: always drop and reload, so an added column never needs a
+    # manual `dbt seed --full-refresh` (the DuckDB adapter fails otherwise).
+    +full_refresh: true
 
 snapshots:
   vbdata:

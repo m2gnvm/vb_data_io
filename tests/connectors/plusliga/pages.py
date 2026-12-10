@@ -144,9 +144,15 @@ def match_page(info: MatchInfo) -> str:
 # -------------------------------------------------------------------- team
 
 
-def team_page(tour_id: int, name: str, players: list[tuple[int, str, int, str]]) -> str:
+def team_page(
+    tour_id: int,
+    name: str,
+    players: list[tuple[int, str, int, str]],
+    player_path: str = "players",
+) -> str:
+    """``player_path``: "players" (men's sites) or "zawodnicy" (women's site)."""
     cards = "".join(
-        f"""<div><a href="/players/id/{pid}/tour/{tour_id}.html"><img alt="{pname}"/>
+        f"""<div><a href="/{player_path}/id/{pid}/tour/{tour_id}.html"><img alt="{pname}"/>
         <h2>{number}</h2><div><h3 class="notranslate">{pname}</h3><h4>{position}</h4></div></a>
         <a href="/players/id/{pid}/tour/{tour_id}.html">{pname}</a></div>"""
         for pid, pname, number, position in players

@@ -2,10 +2,10 @@
 title: Polish volleyball
 ---
 
-PlusLiga and TAURON 1. Liga: pick a league, then a season. Every number below is for that league and season.
+PlusLiga, TAURON 1. Liga and TAURON Liga Kobiet (women): pick a league, then a season. Every number below is for that league and season.
 
 ```sql leagues
-select distinct competition_id, competition_name, tier from vbdata.seasons order by tier
+select distinct competition_id, competition_name, league_order from vbdata.seasons order by league_order
 ```
 
 ```sql seasons
@@ -17,7 +17,7 @@ where competition_id = '${inputs.league.value}'
 order by start_year desc
 ```
 
-<Dropdown data={leagues} name=league value=competition_id label=competition_name title="League" order="tier" />
+<Dropdown data={leagues} name=league value=competition_id label=competition_name title="League" order="league_order" />
 <Dropdown data={seasons} name=season value=start_year label=season_years title="Season" order="start_year desc" />
 
 ```sql selected
@@ -28,7 +28,7 @@ from vbdata.seasons as s
 where s.competition_id = '${inputs.league.value}'
     and s.start_year = coalesce(
         (select start_year from ${seasons}
-            where cast(start_year as varchar) = '${inputs.season.value}'),
+            where cast(start_year as integer) = try_cast('${inputs.season.value}' as integer)),
         (select max(start_year) from ${seasons})
     )
 ```
@@ -54,7 +54,7 @@ where season_id = (select season_id from ${selected})
 
 ## Standings
 
-Regular season. Both leagues rank by table points (3:0 and 3:1 earn 3 points, 3:2 earns 2, 2:3 earns 1), then wins, set ratio and point ratio.
+Regular season. All leagues rank by table points (3:0 and 3:1 earn 3 points, 3:2 earns 2, 2:3 earns 1), then wins, set ratio and point ratio.
 
 ```sql standings
 select
@@ -162,4 +162,4 @@ Times are Polish local time. An empty time means PLS hasn't confirmed the hour y
 select last_loaded_at, last_match_date from vbdata.data_status
 ```
 
-<small>Data as of <Value data={status} column=last_loaded_at fmt="d mmm yyyy HH:MM" /> UTC · latest match <Value data={status} column=last_match_date fmt="d mmm yyyy" /> · sources: plusliga.pl, tauron1liga.pl (private, non-commercial analysis)</small>
+<small>Data as of <Value data={status} column=last_loaded_at fmt="d mmm yyyy HH:MM" /> UTC · latest match <Value data={status} column=last_match_date fmt="d mmm yyyy" /> · sources: plusliga.pl, tauron1liga.pl, tauronligakobiet.pl (private, non-commercial analysis)</small>

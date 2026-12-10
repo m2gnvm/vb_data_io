@@ -39,7 +39,10 @@ PLAYER_MATCH_COLUMNS = [
 ]  # fmt: skip
 
 _TEAM_ID = re.compile(r"/teams/id/(\d+)")
-_PLAYER_ID = re.compile(r"/players/id/(\d+)")
+# Player links: /players/id/<id>/... on the men's sites, /zawodnicy/id/<id>/...
+# (Polish) on the women's site. Both URL forms serve the same page.
+_PLAYER_ID = re.compile(r"/(?:players|zawodnicy)/id/(\d+)")
+_PLAYER_LINKS = "a[href*='/players/id/'], a[href*='/zawodnicy/id/']"
 _GAME_ID = re.compile(r"/games/id/(\d+)")
 _SCORE_PAIR = re.compile(r"(\d+)\s*:\s*(\d+)")
 
@@ -235,7 +238,7 @@ def parse_match(html: bytes | str, match_id: int) -> MatchPage:
         return text or None
 
     mvp_tag = info.get("MVP")
-    mvp_link = mvp_tag.select_one("a[href*='/players/id/']") if mvp_tag else None
+    mvp_link = mvp_tag.select_one(_PLAYER_LINKS) if mvp_tag else None
     venue_name = value("Nazwa")
     capacity = value("Liczba miejsc siedzących w hali")
     attendance = value("Liczba widzów")
@@ -275,8 +278,8 @@ def parse_match(html: bytes | str, match_id: int) -> MatchPage:
 def parse_team_season(html: bytes | str, tour_id: int, team_id: int) -> TeamSeasonPage:
     soup = _soup(html)
     roster: dict[int, RosterEntry] = {}
-    pattern = re.compile(rf"/players/id/(\d+)/tour/{tour_id}\b")
-    for link in soup.select("a[href*='/players/id/']"):
+    pattern = re.compile(rf"/(?:players|zawodnicy)/id/(\d+)/tour/{tour_id}\b")
+    for link in soup.select(_PLAYER_LINKS):
         match = pattern.search(_attr(link, "href"))
         if match is None:
             continue
@@ -291,6 +294,10 @@ def parse_team_season(html: bytes | str, tour_id: int, team_id: int) -> TeamSeas
         # The same player is linked several times; keep the richest link.
         if player_id not in roster or (name and roster[player_id].name is None):
             roster[player_id] = entry
+    if not roster:
+        # Every team has players; an empty roster means the markup changed
+        # (and the crawler would silently discover no players).
+        raise ParseError(f"team {team_id}: no players found on the team page")
     return TeamSeasonPage(
         tour_id=tour_id,
         team_id=team_id,

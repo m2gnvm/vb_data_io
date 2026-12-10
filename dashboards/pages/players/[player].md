@@ -49,11 +49,11 @@ order by s.start_year desc, s.tier
 
 ```sql league_options
 -- leagues this player played in
-select distinct s.competition_id, s.competition_name, s.tier
+select distinct s.competition_id, s.competition_name, s.league_order
 from vbdata.player_match_stats as p
 join vbdata.seasons as s using (season_id)
 where p.player_id = '${params.player}'
-order by s.tier
+order by s.league_order
 ```
 
 ```sql season_options
@@ -64,7 +64,7 @@ where p.player_id = '${params.player}' and s.competition_id = '${inputs.league.v
 order by s.start_year desc
 ```
 
-<Dropdown data={league_options} name=league value=competition_id label=competition_name title="League" order="tier" />
+<Dropdown data={league_options} name=league value=competition_id label=competition_name title="League" order="league_order" />
 <Dropdown data={season_options} name=season value=start_year label=season_years title="Season" order="start_year desc" />
 
 ```sql selected
@@ -75,7 +75,7 @@ from vbdata.seasons as s
 where s.competition_id = '${inputs.league.value}'
     and s.start_year = coalesce(
         (select start_year from ${season_options}
-            where cast(start_year as varchar) = '${inputs.season.value}'),
+            where cast(start_year as integer) = try_cast('${inputs.season.value}' as integer)),
         (select max(start_year) from ${season_options})
     )
 ```

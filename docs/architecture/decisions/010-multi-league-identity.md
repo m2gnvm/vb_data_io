@@ -57,6 +57,15 @@ Polish clubs appear again. Findings from the first crawl (2026-12-10):
   overrides table's own column inside the correlated subquery. That bug
   surfaced only once the overrides were no longer empty.
 
+**Gender (added with TAURON Liga Kobiet, 2026-12-10).** The women's top tier
+(`tauronligakobiet.pl`) is a third source on the same platform. Women's and
+men's clubs often share a city, and sometimes a club name. A men's and a
+women's player can share a name and birth date. So identity is matched only
+**within one gender**: the `sources` seed has a `gender` column, automatic
+player matches group by (name, birth date, gender), and team candidates pair
+only same-gender sources. A fake women's league in the integration test
+checks that neither crosses genders.
+
 ## Alternatives considered
 - **One combined "PLS" source, with shared Bronze tables and a league column:**
   fewer tables, but team IDs collide across sites (`53` is MKS Będzin on

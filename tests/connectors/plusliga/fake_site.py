@@ -5,6 +5,10 @@ TAURON 1. Liga 2024/25 (www.tauron1liga.pl, tour 49) from one handler. On the
 1. Liga site, player 602 "P102" is the same person as PlusLiga player 102
 (same name and birth date, different site ID), and "Alpha Juniors" shares a
 distinctive name word with PlusLiga's "Team Alpha" (a merge candidate only).
+
+A tiny TAURON Liga Kobiet 2024/25 (tour 48) sets a trap: player 801 "P101" has
+the same name and birth date as men's PlusLiga player 101, and "Alpha Ladies"
+shares "alpha" with "Team Alpha". Neither may be matched across genders.
 """
 
 from __future__ import annotations
@@ -24,6 +28,11 @@ T1_SEASON = T1.season(2024)  # tourId 49
 T1_TOUR = T1_SEASON.tour_id
 GAMMA = (30, "Alpha Juniors")
 DELTA = (40, "Delta Club")
+W = urls.TAURONLIGAKOBIET
+W_SEASON = W.season(2024)  # tourId 48
+W_TOUR = W_SEASON.tour_id
+LADIES_A = (50, "Alpha Ladies")
+LADIES_O = (60, "Omega Ladies")
 ALPHA = (10, "Team Alpha")
 BETA = (20, "Team Beta")
 AFTER_SEASON = datetime(2025, 6, 1, tzinfo=UTC)
@@ -98,6 +107,36 @@ class FakeSite:
                 career=careers.get(pid),
             )
         site.update(self.first_league_pages())
+        site.update(self.women_league_pages())
+        return site
+
+    def women_league_pages(self) -> dict[str, str]:
+        base = W.base_url
+        site = {
+            urls.schedule_url(W_TOUR, base): pages.schedule_page(
+                [pages.Game(3001, LADIES_A, LADIES_O, when="15.09.2024, 17:00")]
+            ),
+            urls.match_url(3001, base): pages.match_page(
+                pages.MatchInfo(
+                    3001, LADIES_A, LADIES_O, when="15.09.2024, 17:00", mvp=(801, "P101")
+                )
+            ),
+            urls.team_season_url(W_TOUR, 50, base): pages.team_page(
+                W_TOUR, LADIES_A[1], [(801, "P101", 10, "Przyjmująca")], player_path="zawodnicy"
+            ),
+            urls.team_season_url(W_TOUR, 60, base): pages.team_page(
+                W_TOUR, LADIES_O[1], [(802, "P802", 12, "Atakująca")], player_path="zawodnicy"
+            ),
+        }
+        for pid, team, points in ((801, LADIES_A, 40), (802, LADIES_O, 30)):
+            site[urls.player_season_url(W_TOUR, pid, base)] = pages.player_page(
+                f"P{pid}" if pid != 801 else "P101",  # same name + birth date as men's P101
+                team[1],
+                [pages.StatsRow(3001, points=points)],
+                team_id=team[0],
+                site=base,
+                tour=W_TOUR,
+            )
         return site
 
     def first_league_pages(self) -> dict[str, str]:

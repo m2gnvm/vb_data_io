@@ -35,7 +35,7 @@ def test_bronze_tables_follow_their_league_pages(league: str) -> None:
 
 
 def test_every_league_has_its_own_ingestion() -> None:
-    assert set(LEAGUE_ASSETS) == {"plusliga", "tauron1liga"}
+    assert set(LEAGUE_ASSETS) == {"plusliga", "tauron1liga", "tauronligakobiet"}
     t1 = LEAGUE_ASSETS["tauron1liga"]
     assert GRAPH.get(t1.pages_key).partitions_def == t1.seasons
     assert "2024" in t1.seasons.get_partition_keys()
@@ -48,8 +48,8 @@ def test_every_league_has_its_own_ingestion() -> None:
 def test_union_views_read_every_league() -> None:
     parents = GRAPH.get(key("bronze", "brz_pls__matches")).parent_keys
     assert parents == {
-        key("bronze", "brz_plusliga__matches"),
-        key("bronze", "brz_tauron1liga__matches"),
+        key("bronze", f"brz_{league}__matches")
+        for league in ("plusliga", "tauron1liga", "tauronligakobiet")
     }
     # dbt source bronze_lake.tauron1liga_matches == Python asset bronze/tauron1liga_matches
     view = GRAPH.get(key("bronze", "brz_tauron1liga__matches"))
