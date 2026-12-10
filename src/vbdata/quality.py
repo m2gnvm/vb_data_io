@@ -58,7 +58,9 @@ MAX_ROW_DROP = 0.05  # 5 %
 NULL_RULES: tuple[NullRule, ...] = (
     NullRule("gold.fct_match", "home_team_sk", 0.0),
     NullRule("gold.fct_match", "away_team_sk", 0.0),
-    NullRule("gold.fct_match", "venue_id", 0.0),
+    # A few source match pages have no venue (5 of 2,203 in 2022-2026); a broken
+    # parser would push this towards 100 %.
+    NullRule("gold.fct_match", "venue_id", 0.01),
     NullRule("gold.fct_player_match_stats", "team_id", 0.0),
     NullRule("gold.fct_player_match_stats", "opponent_team_id", 0.0),
     NullRule("gold.dim_player", "position", 0.02, "warn"),
@@ -102,25 +104,45 @@ def _scalar(con: duckdb.DuckDBPyConnection, sql: str, params: list[object] | Non
 def freshness(
     con: duckdb.DuckDBPyConnection, as_of: date, max_age_days: int = MAX_MATCH_AGE_DAYS
 ) -> CheckResult:
-    """During the season, the current season's newest match is at most N days old."""
+    """During the season, every competition's newest match is at most N days old.
+
+    Competitions are the prefixes of season IDs (``plusliga-2026`` ->
+    ``plusliga``). The result is the worst competition: a stale one fails,
+    one with no current-season matches loaded warns.
+    """
     table = "gold.fct_match"
-    season_id = f"plusliga-{season_start_year(as_of)}"
     if not in_season(as_of):
         return CheckResult("freshness", table, "pass", None, max_age_days, "off-season: skipped")
-    newest = _scalar(
-        con,
-        f"select max(match_date) from {table} where season_id = ? and match_date <= ?",
-        [season_id, as_of],
-    )
-    if not isinstance(newest, date):
-        return CheckResult(
-            "freshness", table, "warn", None, max_age_days, f"no matches loaded for {season_id}"
+    year = season_start_year(as_of)
+    competitions = [
+        row[0]
+        for row in con.execute(
+            f"select distinct split_part(season_id, '-', 1) from {table} order by 1"
+        ).fetchall()
+    ]
+    if not competitions:
+        return CheckResult("freshness", table, "warn", None, max_age_days, "no matches loaded")
+    ages: dict[str, int | None] = {}
+    for competition in competitions:
+        newest = _scalar(
+            con,
+            f"select max(match_date) from {table} where season_id = ? and match_date <= ?",
+            [f"{competition}-{year}", as_of],
         )
-    age = (as_of - newest).days
-    status: Status = "pass" if age <= max_age_days else "fail"
-    return CheckResult(
-        "freshness", table, status, age, max_age_days, f"newest {season_id} match is {age} days old"
+        ages[competition] = (as_of - newest).days if isinstance(newest, date) else None
+    known = [age for age in ages.values() if age is not None]
+    oldest = max(known) if known else None
+    if oldest is not None and oldest > max_age_days:
+        status: Status = "fail"
+    elif None in ages.values():
+        status = "warn"
+    else:
+        status = "pass"
+    message = ", ".join(
+        f"{c}-{year}: " + ("no matches loaded" if age is None else f"newest match {age} days old")
+        for c, age in ages.items()
     )
+    return CheckResult("freshness", table, status, oldest, max_age_days, message)
 
 
 def row_count(

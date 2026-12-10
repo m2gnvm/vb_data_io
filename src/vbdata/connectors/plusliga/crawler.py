@@ -26,7 +26,7 @@ from typing import TypeVar
 import structlog
 from pydantic import BaseModel
 
-from vbdata.connectors.plusliga import SOURCE_NAME, urls
+from vbdata.connectors.plusliga import urls
 from vbdata.connectors.plusliga.parsers import (
     ParseError,
     parse_match,
@@ -61,12 +61,15 @@ class PlusLigaCrawler:
         refresh_window: timedelta = timedelta(days=7),
         full_refresh: bool = False,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        league: urls.League = urls.PLUSLIGA,
     ) -> None:
         self.client = client
         self.store = store
         self.refresh_window = refresh_window
         self.full_refresh = full_refresh
         self.now = now
+        self.league = league
+        self.source_name = league.key
 
     # ------------------------------------------------------------ public
 
@@ -74,7 +77,7 @@ class PlusLigaCrawler:
         started = self.now()
         manifest = RunManifest(
             run_id=run_id or new_run_id(started),
-            source_name=SOURCE_NAME,
+            source_name=self.source_name,
             params={
                 "season": season.label,
                 "tour_id": str(season.tour_id),
@@ -116,7 +119,7 @@ class PlusLigaCrawler:
             manifest,
             entity="schedule",
             record_id=str(tour),
-            url=urls.schedule_url(tour),
+            url=urls.schedule_url(tour, self.league.base_url),
             parse=partial(parse_schedule, tour_id=tour),
             needs_fetch=True,
         )
@@ -134,7 +137,7 @@ class PlusLigaCrawler:
                 manifest,
                 entity="match",
                 record_id=record_id,
-                url=urls.match_url(entry.match_id),
+                url=urls.match_url(entry.match_id, self.league.base_url),
                 parse=partial(parse_match, match_id=entry.match_id),
                 needs_fetch=self._needs_fetch("match", record_id, entry.earliest_start),
             )
@@ -151,7 +154,7 @@ class PlusLigaCrawler:
                 manifest,
                 entity="team_season",
                 record_id=record_id,
-                url=urls.team_season_url(tour, team_id),
+                url=urls.team_season_url(tour, team_id, self.league.base_url),
                 parse=partial(parse_team_season, tour_id=tour, team_id=team_id),
                 needs_fetch=self._needs_fetch("team_season", record_id, season_cutoff),
             )
@@ -165,7 +168,7 @@ class PlusLigaCrawler:
                 manifest,
                 entity="player_season",
                 record_id=record_id,
-                url=urls.player_season_url(tour, player_id),
+                url=urls.player_season_url(tour, player_id, self.league.base_url),
                 parse=partial(parse_player_season, tour_id=tour, player_id=player_id),
                 needs_fetch=self._needs_fetch("player_season", record_id, season_cutoff),
             )
@@ -174,7 +177,7 @@ class PlusLigaCrawler:
         """True if the record may have changed since its latest good snapshot."""
         if self.full_refresh:
             return True
-        latest = self.store.latest(SOURCE_NAME, entity, record_id)
+        latest = self.store.latest(self.source_name, entity, record_id)
         if latest is None or latest.meta.ingestion_status != "parsed":
             return True
         return latest.meta.retrieved_at < changes_until + self.refresh_window
@@ -190,7 +193,7 @@ class PlusLigaCrawler:
     ) -> M | None:
         """Fetch -> parse -> write snapshot if changed. Returns the parsed record
         (from the network, or from the latest Bronze snapshot when skipped)."""
-        latest = self.store.latest(SOURCE_NAME, entity, record_id)
+        latest = self.store.latest(self.source_name, entity, record_id)
         if not needs_fetch and latest is not None:
             manifest.count(f"{entity}.skipped")
             try:
@@ -225,7 +228,7 @@ class PlusLigaCrawler:
             return parsed
 
         meta = SnapshotMeta(
-            source_name=SOURCE_NAME,
+            source_name=self.source_name,
             entity_type=entity,
             source_record_id=record_id,
             source_url=url,

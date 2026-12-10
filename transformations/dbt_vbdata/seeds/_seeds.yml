@@ -2,19 +2,38 @@ version: 2
 
 seeds:
   - name: competitions
-    description: Competitions known to the platform.
+    description: Competitions known to the platform; tier 1 = top division.
     columns:
       - name: competition_id
         data_tests: [unique, not_null]
 
-  - name: plusliga_seasons
+  - name: pls_tours
     description: >
-      PLS tourId -> season start year. Must match SEASON_TOUR_IDS in
-      src/vbdata/connectors/plusliga/urls.py (checked by a Python test).
+      PLS tourId -> league and season start year, for every PLS league. Must
+      match League.season_tour_ids in src/vbdata/connectors/plusliga/urls.py
+      (checked by a Python test). tourIds come from one shared sequence.
     config:
       column_types: {tour_id: integer, start_year: integer}
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [source_name, tour_id]
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [source_name, start_year]
+
+  - name: pls_sites
+    description: Hostnames of each PLS league site (career links are matched by host).
+
+  - name: sources
+    description: >
+      Source systems and their priority for identity resolution: when the same
+      player is found in several sources, the canonical ID is minted from the
+      highest-priority source (lowest number).
     columns:
-      - name: tour_id
+      - name: source_name
+        data_tests: [unique, not_null]
+      - name: priority
         data_tests: [unique, not_null]
 
   - name: position_map
@@ -28,9 +47,12 @@ seeds:
 
   - name: id_overrides
     description: >
-      Manual identity merges (ADR-006). A row maps a source ID to an existing
-      canonical ID instead of minting a new one, e.g. a CEV team that is the
-      same club as a PlusLiga team. Reviewed in git like code.
+      Manual identity merges (ADR-006, ADR-010). A row maps a source ID to an
+      existing canonical ID instead of minting a new one: a club in TAURON
+      1. Liga that is the same club as in PlusLiga (promotion / relegation), or
+      later a CEV team. Candidates: silver_team_match_candidates. Reviewed in
+      git like code.
     config:
       column_types:
-        {entity_type: varchar, source_name: varchar, source_id: varchar, canonical_id: varchar}
+        {entity_type: varchar, source_name: varchar, source_id: varchar, canonical_id: varchar,
+         note: varchar}

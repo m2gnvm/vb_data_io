@@ -256,8 +256,12 @@ cost under control.
 **Goal:** prove the design scales to more sources and to live data.
 
 **Build:**
-- Second and third connectors: Tauron Liga (same structure → reuse) and one
-  international source (CEV or FIVB). Identity resolution across sources.
+- ✅ Second connector: **TAURON 1. Liga** (same PLS platform, so the
+  connector is reused with a `League` config; own Bronze tables, assets and
+  schedule). Identity resolution across sources: automatic player matches and
+  reviewed team merges (ADR-010).
+- Third connector: one international source (CEV Champions League or FIVB),
+  using the same identity mechanism.
 - Optionally migrate load logic to **dlt** if it reduces custom code.
 - Local streaming lab: **Redpanda** in Docker; a replay producer that emits
   a historical match point-by-point; a consumer appending to an Iceberg

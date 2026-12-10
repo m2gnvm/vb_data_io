@@ -8,15 +8,43 @@ select team_id, team_name from vbdata.teams where team_id = '${params.team}'
 
 # {team[0].team_name}
 
-```sql team_seasons
-select s.season_id, s.season_name
+```sql team_leagues
+-- leagues this club played in (several after a promotion or relegation)
+select distinct s.competition_id, s.competition_name, s.tier
 from vbdata.team_season_stats as t
 join vbdata.seasons as s using (season_id)
 where t.team_id = '${params.team}'
+order by s.tier
+```
+
+```sql team_seasons
+select s.start_year, s.season_years
+from vbdata.team_season_stats as t
+join vbdata.seasons as s using (season_id)
+where t.team_id = '${params.team}' and s.competition_id = '${inputs.league.value}'
 order by s.start_year desc
 ```
 
-<Dropdown data={team_seasons} name=season value=season_id label=season_name title="Season" />
+A club keeps one identity across leagues: after a promotion or relegation its
+PlusLiga and 1. Liga seasons appear here together.
+
+<Dropdown data={team_leagues} name=league value=competition_id label=competition_name title="League" order="tier" />
+<Dropdown data={team_seasons} name=season value=start_year label=season_years title="Season" order="start_year desc" />
+
+```sql selected
+-- The season shown: the chosen year if this league has it, otherwise the
+-- league's latest season (switching league keeps a valid selection).
+select s.season_id, s.competition_name || ' ' || s.season_years as label
+from vbdata.seasons as s
+where s.competition_id = '${inputs.league.value}'
+    and s.start_year = coalesce(
+        (select start_year from ${team_seasons}
+            where cast(start_year as varchar) = '${inputs.season.value}'),
+        (select max(start_year) from ${team_seasons})
+    )
+```
+
+Showing **<Value data={selected} column=label />**
 
 ```sql summary
 select
@@ -25,7 +53,7 @@ select
     st.league_points
 from vbdata.team_season_stats as t
 left join vbdata.standings as st using (season_id, team_id)
-where t.team_id = '${params.team}' and t.season_id = '${inputs.season.value}'
+where t.team_id = '${params.team}' and t.season_id = (select season_id from ${selected})
 ```
 
 <BigValue data={summary} value=position title="Table position" />
@@ -40,7 +68,7 @@ where t.team_id = '${params.team}' and t.season_id = '${inputs.season.value}'
 ```sql race
 select round, position, league_points
 from vbdata.standings_by_round
-where team_id = '${params.team}' and season_id = '${inputs.season.value}'
+where team_id = '${params.team}' and season_id = (select season_id from ${selected})
 order by round
 ```
 
@@ -65,13 +93,13 @@ with league as (
         avg(attack_kill_pct) as attack_kill_pct,
         avg(opp_attack_efficiency) as opp_attack_efficiency
     from vbdata.team_season_stats
-    where season_id = '${inputs.season.value}'
+    where season_id = (select season_id from ${selected})
 ),
 own as (
     select attack_efficiency, serve_efficiency, positive_reception_pct, attack_kill_pct,
         opp_attack_efficiency
     from vbdata.team_season_stats
-    where season_id = '${inputs.season.value}' and team_id = '${params.team}'
+    where season_id = (select season_id from ${selected}) and team_id = '${params.team}'
 )
 select 'Attack efficiency' as metric, 'This team' as who, attack_efficiency as value from own
 union all select 'Attack efficiency', 'League average', attack_efficiency from league
@@ -93,7 +121,7 @@ union all select 'Opponents'' attack eff.', 'League average', opp_attack_efficie
 select match_date, opponent_name, opponent_link, case when is_home then 'home' else 'away' end as venue,
     team_score, set_scores, case when is_win then 'W' else 'L' end as result
 from vbdata.team_form
-where team_id = '${params.team}' and season_id = '${inputs.season.value}'
+where team_id = '${params.team}' and season_id = (select season_id from ${selected})
 order by match_date desc
 ```
 
@@ -112,7 +140,7 @@ order by match_date desc
 select full_name, position, matches_played, sets_played, points_total, points_per_set,
     attack_efficiency, service_aces, block_points, positive_reception_pct, player_link
 from vbdata.player_season_stats
-where team_id = '${params.team}' and season_id = '${inputs.season.value}'
+where team_id = '${params.team}' and season_id = (select season_id from ${selected})
 order by points_total desc
 ```
 
@@ -133,7 +161,7 @@ order by points_total desc
 select match_date, start_time, kickoff_local,
     case when team_a_id = '${params.team}' then team_b_name else team_a_name end as opponent
 from vbdata.fixtures
-where season_id = '${inputs.season.value}'
+where season_id = (select season_id from ${selected})
     and '${params.team}' in (team_a_id, team_b_id)
 order by match_date
 limit 5

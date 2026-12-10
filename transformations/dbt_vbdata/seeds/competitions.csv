@@ -1,2 +1,3 @@
-competition_id,competition_name,country,gender
-plusliga,PlusLiga,POL,men
+competition_id,competition_name,country,gender,tier
+plusliga,PlusLiga,POL,men,1
+tauron1liga,TAURON 1. Liga,POL,men,2

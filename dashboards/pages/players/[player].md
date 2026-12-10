@@ -29,7 +29,7 @@ select
 from vbdata.player_season_stats as p
 join vbdata.seasons as s using (season_id)
 where p.player_id = '${params.player}'
-order by s.start_year desc
+order by s.start_year desc, s.tier
 ```
 
 <DataTable data={seasons} link=team_link emptySet=pass emptyMessage="No data for this selection">
@@ -47,15 +47,40 @@ order by s.start_year desc
 
 ## Match by match
 
-```sql season_options
-select distinct p.season_id, s.season_name, s.start_year
+```sql league_options
+-- leagues this player played in
+select distinct s.competition_id, s.competition_name, s.tier
 from vbdata.player_match_stats as p
 join vbdata.seasons as s using (season_id)
 where p.player_id = '${params.player}'
+order by s.tier
+```
+
+```sql season_options
+select distinct s.start_year, s.season_years
+from vbdata.player_match_stats as p
+join vbdata.seasons as s using (season_id)
+where p.player_id = '${params.player}' and s.competition_id = '${inputs.league.value}'
 order by s.start_year desc
 ```
 
-<Dropdown data={season_options} name=season value=season_id label=season_name title="Season" />
+<Dropdown data={league_options} name=league value=competition_id label=competition_name title="League" order="tier" />
+<Dropdown data={season_options} name=season value=start_year label=season_years title="Season" order="start_year desc" />
+
+```sql selected
+-- The season shown: the chosen year if this league has it, otherwise the
+-- league's latest season (switching league keeps a valid selection).
+select s.season_id, s.competition_name || ' ' || s.season_years as label
+from vbdata.seasons as s
+where s.competition_id = '${inputs.league.value}'
+    and s.start_year = coalesce(
+        (select start_year from ${season_options}
+            where cast(start_year as varchar) = '${inputs.season.value}'),
+        (select max(start_year) from ${season_options})
+    )
+```
+
+Showing **<Value data={selected} column=label />**
 
 ```sql matches
 select
@@ -70,7 +95,7 @@ select
     block_points,
     positive_reception_pct
 from vbdata.player_match_stats
-where player_id = '${params.player}' and season_id = '${inputs.season.value}'
+where player_id = '${params.player}' and season_id = (select season_id from ${selected})
 order by match_date
 ```
 

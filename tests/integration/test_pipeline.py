@@ -1,9 +1,10 @@
-"""End-to-end, offline: fake site -> Bronze -> Bronze tables -> dbt (Silver, Gold).
+"""End-to-end, offline: fake sites -> Bronze -> Bronze tables -> dbt (Silver, Gold).
 
 The whole dbt project (seeds, models, snapshot, data tests) runs on data
-produced by the real pipeline code. Covers idempotency, provider corrections
-(incremental Silver + history in Bronze), mid-season transfers, SCD2 and the
-equality of SQL- and Python-minted canonical IDs.
+produced by the real pipeline code, for two leagues (PlusLiga, TAURON 1. Liga).
+Covers idempotency, provider corrections (incremental Silver + history in
+Bronze), mid-season transfers, SCD2, cross-league identity and the equality
+of SQL- and Python-minted canonical IDs.
 """
 
 from __future__ import annotations
@@ -14,9 +15,10 @@ import duckdb
 import httpx
 import pytest
 
-from tests.connectors.plusliga.fake_site import AFTER_SEASON, SEASON, FakeSite
+from tests.connectors.plusliga.fake_site import AFTER_SEASON, SEASON, T1, T1_SEASON, FakeSite
 from vbdata.connectors.plusliga.bronze_tables import load_bronze_tables
 from vbdata.connectors.plusliga.crawler import PlusLigaCrawler
+from vbdata.connectors.plusliga.urls import LEAGUES, PLUSLIGA
 from vbdata.identity import mint_id
 from vbdata.ingestion.bronze import BronzeStore
 from vbdata.ingestion.http import PoliteHttpClient
@@ -37,15 +39,23 @@ class Lake:
         client = PoliteHttpClient(
             "test", min_interval_s=0, transport=httpx.MockTransport(site.handler)
         )
-        crawler = PlusLigaCrawler(
-            client, self.bronze, full_refresh=full_refresh, now=lambda: AFTER_SEASON
-        )
-        assert crawler.ingest_season(SEASON).status == "succeeded"
+        for league, season in ((PLUSLIGA, SEASON), (T1, T1_SEASON)):
+            crawler = PlusLigaCrawler(
+                client,
+                self.bronze,
+                full_refresh=full_refresh,
+                now=lambda: AFTER_SEASON,
+                league=league,
+            )
+            assert crawler.ingest_season(season).status == "succeeded"
 
-    def load(self) -> int:
-        report = load_bronze_tables(self.bronze, self.catalog)
-        assert report.errors == []
-        return report.snapshots_loaded
+    def load(self, leagues: tuple[str, ...] = tuple(LEAGUES)) -> int:
+        loaded = 0
+        for league in (LEAGUES[key] for key in leagues):
+            report = load_bronze_tables(self.bronze, self.catalog, league)
+            assert report.errors == []
+            loaded += report.snapshots_loaded
+        return loaded
 
     def dbt_build(self) -> None:
         assert run_dbt(["build", "--quiet"], self.lakehouse_dir, self.gold)
@@ -68,27 +78,60 @@ def built(tmp_path_factory: pytest.TempPathFactory) -> Lake:
 def test_gold_standings(built: Lake) -> None:
     rows = built.query(
         "select position, team_name, wins, losses, league_points "
-        "from gold.mart_standings order by position"
+        "from gold.mart_standings where season_id = 'plusliga-2024' order by position"
     )
     assert rows == [(1, "Team Alpha", 2, 0, 6), (2, "Team Beta", 0, 2, 0)]
+    rows = built.query(
+        "select position, team_name, league_points "
+        "from gold.mart_standings where season_id = 'tauron1liga-2024' order by position"
+    )
+    assert rows == [(1, "Alpha Juniors", 3), (2, "Delta Club", 0)]
 
 
 def test_layers_and_counts(built: Lake) -> None:
-    assert built.query("select count(*) from silver.silver_matches") == [(2,)]
-    assert built.query("select count(*) from gold.fct_set") == [(6,)]
-    assert built.query("select count(*) from gold.fct_player_match_stats") == [(10,)]
-    assert built.query("select count(*) from gold.dim_player") == [(5,)]
-    assert built.query("select count(*) from gold.map_source_team_id") == [(2,)]
+    assert built.query("select count(*) from silver.silver_matches") == [(3,)]
+    assert built.query("select count(*) from gold.fct_set") == [(9,)]
+    assert built.query("select count(*) from gold.fct_player_match_stats") == [(14,)]
+    # 5 PlusLiga + 4 TAURON 1. Liga players, one of them the same person
+    assert built.query("select count(*) from gold.dim_player") == [(8,)]
+    assert built.query("select count(*) from gold.map_source_team_id") == [(4,)]
+    assert built.query("select competition_id, tier from gold.dim_competition order by tier") == [
+        ("plusliga", 1),
+        ("tauron1liga", 2),
+    ]
 
 
 def test_sql_and_python_mint_the_same_ids(built: Lake) -> None:
     rows = built.query(
-        "select entity_type, source_id, canonical_id from silver.silver_source_id_map "
-        "where entity_type in ('team', 'player', 'match')"
+        "select entity_type, source_name, source_id, canonical_id "
+        "from silver.silver_source_id_map where entity_type in ('team', 'player', 'match') "
+        "and not (source_name = 'tauron1liga' and entity_type = 'player' and source_id = '602')"
     )
-    assert rows
-    for entity, source_id, canonical in rows:
-        assert canonical == mint_id(str(entity), "plusliga", str(source_id))
+    assert {r[1] for r in rows} == {"plusliga", "tauron1liga"}
+    for entity, source, source_id, canonical in rows:
+        assert canonical == mint_id(str(entity), str(source), str(source_id))
+
+
+def test_same_player_in_two_leagues_has_one_id(built: Lake) -> None:
+    """1. Liga player 602 has P102's name and birth date: one canonical player."""
+    p102 = mint_id("player", "plusliga", 102)
+    assert built.query(
+        "select canonical_id, match_rule from silver.silver_identity_overrides "
+        "where entity_type = 'player' and source_name = 'tauron1liga' and source_id = '602'"
+    ) == [(p102, "name_and_birth_date")]
+    assert built.query(
+        f"select season_id from gold.fct_player_match_stats where player_id = '{p102}' "
+        "group by 1 order by 1"
+    ) == [("plusliga-2024",), ("tauron1liga-2024",)]
+    assert built.query(f"select count(*) from gold.dim_player where player_id = '{p102}'") == [(1,)]
+
+
+def test_team_merge_candidates_are_proposed_not_applied(built: Lake) -> None:
+    rows = built.query(
+        "select source_a, team_id_a, source_b, team_id_b, shared_words, already_merged "
+        "from silver.silver_team_match_candidates"
+    )
+    assert rows == [("plusliga", 10, "tauron1liga", 30, ["alpha"], False)]
 
 
 def test_mid_season_transfer_is_resolved_by_date(built: Lake) -> None:
@@ -116,9 +159,9 @@ def test_scd2_team_keys_on_facts(built: Lake) -> None:
     rows = built.query(
         "select count(*), count(home_team_sk), count(away_team_sk) from gold.fct_match"
     )
-    assert rows == [(2, 2, 2)]
+    assert rows == [(3, 3, 3)]
     assert built.query("select count(*), bool_and(is_current) from gold.dim_team_history") == [
-        (2, True)
+        (4, True)
     ]
 
 
@@ -135,7 +178,7 @@ def test_rerun_idempotent_and_correction_flows_through(tmp_path: Path) -> None:
     lake = Lake(tmp_path)
     site = FakeSite()
     lake.ingest(site)
-    assert lake.load() == 10
+    assert lake.load() == 18  # PlusLiga 10 pages + TAURON 1. Liga 8 pages
     lake.dbt_build()
     assert lake.load() == 0  # nothing new in Bronze: nothing appended
 
@@ -163,3 +206,28 @@ def test_rerun_idempotent_and_correction_flows_through(tmp_path: Path) -> None:
         f"select height_cm, is_current from gold.dim_player_history "
         f"where player_id = '{player}' order by valid_from"
     ) == [(198, False), (199, True)]
+
+
+def test_new_identity_match_repoints_rows_built_earlier(tmp_path: Path) -> None:
+    """Incremental Silver must follow identity changes, not only new pages.
+
+    1. Liga is loaded first: player 602's stats are built with a 1. Liga ID.
+    When PlusLiga arrives, 602 is matched to PlusLiga's P102, so the rows built
+    earlier must be re-pointed by a normal (incremental) run.
+    """
+    lake = Lake(tmp_path)
+    lake.ingest(FakeSite())
+    # As on a fresh Dagster start: every league's loader runs, PlusLiga with
+    # nothing to load yet, which creates its (empty) Bronze tables.
+    empty = load_bronze_tables(BronzeStore(tmp_path / "empty"), lake.catalog, PLUSLIGA)
+    assert empty.snapshots_loaded == 0
+    lake.load(("tauron1liga",))
+    lake.dbt_build()
+    t1_id, p102 = mint_id("player", "tauron1liga", 602), mint_id("player", "plusliga", 102)
+    stats = "select count(*) from silver.silver_player_match_stats where player_id = '{}'"
+    assert lake.query(stats.format(t1_id)) == [(1,)]
+
+    lake.load(("plusliga",))
+    lake.dbt_build()  # incremental, no --full-refresh
+    assert lake.query(stats.format(t1_id)) == [(0,)]
+    assert lake.query(stats.format(p102)) == [(3,)]  # 2 PlusLiga matches + 1 in 1. Liga

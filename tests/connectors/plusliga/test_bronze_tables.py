@@ -19,7 +19,7 @@ from vbdata.connectors.plusliga.bronze_tables import (
     TEAM_ROSTERS,
     rows_from_snapshot,
 )
-from vbdata.connectors.plusliga.urls import SEASON_TOUR_IDS
+from vbdata.connectors.plusliga.urls import LEAGUES
 from vbdata.identity import mint_id
 from vbdata.ingestion.bronze import BronzeStore, Snapshot, SnapshotMeta, sha256_hex
 from vbdata.pipelines import DBT_PROJECT_DIR
@@ -109,10 +109,22 @@ def test_unknown_entity_is_rejected(tmp_path: Path) -> None:
 
 
 def test_season_seed_matches_crawler_mapping() -> None:
-    """dbt maps tourId -> season with a seed; it must agree with the crawler."""
-    with (DBT_PROJECT_DIR / "seeds" / "plusliga_seasons.csv").open() as f:
-        seed = {int(r["start_year"]): int(r["tour_id"]) for r in csv.DictReader(f)}
-    assert seed == SEASON_TOUR_IDS
+    """dbt maps (league, tourId) -> season with a seed; it must agree with the crawler."""
+    with (DBT_PROJECT_DIR / "seeds" / "pls_tours.csv").open() as f:
+        rows = list(csv.DictReader(f))
+    for league in LEAGUES.values():
+        seed = {
+            int(r["start_year"]): int(r["tour_id"]) for r in rows if r["source_name"] == league.key
+        }
+        assert seed == dict(league.season_tour_ids), league.key
+
+
+def test_site_seed_matches_league_hosts() -> None:
+    """Career links are attributed to a league by host (pls_sites seed)."""
+    with (DBT_PROJECT_DIR / "seeds" / "pls_sites.csv").open() as f:
+        rows = list(csv.DictReader(f))
+    for league in LEAGUES.values():
+        assert {r["host"] for r in rows if r["source_name"] == league.key} == league.hosts
 
 
 def test_mint_id_format() -> None:

@@ -1,4 +1,6 @@
--- PLS has no venue IDs: the slug of the venue name is the source ID.
+-- PLS has no venue IDs: the slug of the venue name is the source ID. A hall
+-- used in both leagues is one venue, so venue IDs of every PLS league are
+-- minted in the 'plusliga' namespace (stable IDs for existing venues).
 with venues as (
     select
         {{ slug('venue_name') }} as venue_slug,
@@ -6,7 +8,7 @@ with venues as (
         venue_city,
         venue_capacity,
         start_time
-    from {{ ref('brz_plusliga__matches') }}
+    from {{ ref('brz_pls__matches') }}
     where _is_latest and venue_name is not null
 ),
 

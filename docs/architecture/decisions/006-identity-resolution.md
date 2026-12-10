@@ -43,5 +43,6 @@ features need IDs that do not depend on the source.
 - Positive: stable, reproducible IDs, computable anywhere (SQL, Python) without a lookup.
 - Negative: IDs are not human-readable. Changing an override re-points
   history, so treat override changes like schema changes.
-- Follow-ups: in M8 (second source), add a matching step that proposes
+- Follow-ups (done for TAURON 1. Liga, see ADR-010: automatic player
+  matches, team merge candidates, a `note` column in the seed). Originally: in M8 (second source), add a matching step that proposes
   overrides for review.

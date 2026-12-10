@@ -1,1 +1,8 @@
-entity_type,source_name,source_id,canonical_id
+entity_type,source_name,source_id,canonical_id,note
+team,tauron1liga,12,tm_ca9e2492b67f,same club after promotion/relegation: BBTS Bielsko-Biała (PlusLiga id 11)
+team,tauron1liga,85,tm_6e92820b7b01,same club after promotion/relegation: Czarni Radom (PlusLiga id 83)
+team,tauron1liga,53,tm_3d9b2552374e,same club after promotion/relegation: MKS Będzin (PlusLiga id 52)
+team,tauron1liga,90,tm_cdec47b0a579,same club after promotion/relegation: Stal Nysa (PlusLiga id 68)
+team,tauron1liga,13,tm_8e37201b3714,same club: ChKS Chełm (PlusLiga id 93): 1. Liga 2023-2024 then PlusLiga from 2025
+team,tauron1liga,72,tm_bd9421728916,same club: Norwid Częstochowa (PlusLiga id 71): 1. Liga 2022 then PlusLiga from 2023
+team,tauron1liga,88,tm_f28a26e02b4d,same club: GKS Katowice (PlusLiga id 18): relegated to 1. Liga for 2025 and promoted back for 2026

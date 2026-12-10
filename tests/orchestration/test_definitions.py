@@ -7,10 +7,11 @@ from zoneinfo import ZoneInfo
 import dagster as dg
 import pytest
 
-from vbdata.connectors.plusliga.bronze_tables import ALL_TABLES
+from vbdata.connectors.plusliga.bronze_tables import all_tables
+from vbdata.connectors.plusliga.urls import LEAGUES
 from vbdata.orchestration.automation import plusliga_nightly
 from vbdata.orchestration.definitions import defs
-from vbdata.orchestration.ingest import PAGES, SEASONS
+from vbdata.orchestration.ingest import LEAGUE_ASSETS, PAGES, SEASONS, pages_key
 from vbdata.quality import CHECK_TARGETS
 
 GRAPH = defs.resolve_asset_graph()
@@ -25,11 +26,34 @@ def test_definitions_load() -> None:
     dg.Definitions.validate_loadable(defs)
 
 
-def test_bronze_tables_follow_pages() -> None:
-    for spec in ALL_TABLES:
+@pytest.mark.parametrize("league", sorted(LEAGUES))
+def test_bronze_tables_follow_their_league_pages(league: str) -> None:
+    for spec in all_tables(LEAGUES[league]):
         node = GRAPH.get(key("bronze", spec.name))
-        assert node.parent_keys == {PAGES}
+        assert node.parent_keys == {pages_key(LEAGUES[league])}
         assert node.automation_condition is not None
+
+
+def test_every_league_has_its_own_ingestion() -> None:
+    assert set(LEAGUE_ASSETS) == {"plusliga", "tauron1liga"}
+    t1 = LEAGUE_ASSETS["tauron1liga"]
+    assert GRAPH.get(t1.pages_key).partitions_def == t1.seasons
+    assert "2024" in t1.seasons.get_partition_keys()
+    # separate HTTP pools: both sites can be crawled at once, each politely
+    assert GRAPH.assets_def_for_key(t1.pages_key).op.pool == "tauron1liga_http"
+    assert defs.get_schedule_def("tauron1liga_nightly").cron_schedule == "0 5 * * *"
+    assert defs.resolve_job_def("tauron1liga_crawl")
+
+
+def test_union_views_read_every_league() -> None:
+    parents = GRAPH.get(key("bronze", "brz_pls__matches")).parent_keys
+    assert parents == {
+        key("bronze", "brz_plusliga__matches"),
+        key("bronze", "brz_tauron1liga__matches"),
+    }
+    # dbt source bronze_lake.tauron1liga_matches == Python asset bronze/tauron1liga_matches
+    view = GRAPH.get(key("bronze", "brz_tauron1liga__matches"))
+    assert view.parent_keys == {key("bronze", "tauron1liga_matches")}
 
 
 def test_dbt_sources_are_the_python_bronze_tables() -> None:
@@ -40,8 +64,7 @@ def test_dbt_sources_are_the_python_bronze_tables() -> None:
 
 def test_layers_are_connected_end_to_end() -> None:
     assert (
-        key("bronze", "brz_plusliga__matches")
-        in GRAPH.get(key("silver", "silver_matches")).parent_keys
+        key("bronze", "brz_pls__matches") in GRAPH.get(key("silver", "silver_matches")).parent_keys
     )
     assert key("silver", "silver_matches") in GRAPH.get(key("gold", "fct_match")).parent_keys
     assert (

@@ -111,6 +111,10 @@ zostanie potwierdzona w oficjalnym planie transmisji*. On 2026-12-09, 96 of the
 `start_time` only when it is known (`plusliga.v2`). Found by the first
 scheduled orchestrated run against a season in progress (M3).
 
+**Missing venues:** a few match pages (5 of 2,203 in 2022/23–2026/27, in
+both leagues, e.g. PlusLiga playoff 1103393) have no venue. `venue_id` is then
+NULL. The quality check allows up to 1 %.
+
 **Golden sets:** in some playoff series a golden set decided the tie. Player
 season pages count it in that match's numbers (players credited with 6 sets
 in a 5-set match), but the match page has no row for it. Three such matches
@@ -207,3 +211,19 @@ seasons may have fewer statistics; verify coverage per season in M1.
 2. ~~Confirm all `tourId` values~~ (done). Check how play-off rounds are labelled.
 3. Check PDF layout stability across seasons.
 4. ~~Is attendance published?~~ Yes: "Liczba widzów" on the match page.
+
+## TAURON 1. Liga (second tier)
+
+`https://www.tauron1liga.pl` runs on the same PLS software as PlusLiga: the
+same page structure (parsed by the same parsers), robots.txt allows all, and
+tour IDs come from the same sequence (2026/27 = 55; PlusLiga 2026/27 = 53).
+Seasons available in the selector (2026-12-10): 2018/19 (31) to 2026/27 (55).
+
+- **Team IDs are per site:** Stal Nysa is 68 on PlusLiga and 90 on 1. Liga.
+  Clubs that move between the leagues are merged with reviewed rows in the
+  `id_overrides` seed. `silver_team_match_candidates` proposes them.
+- **Player IDs are mostly shared** with PlusLiga, but not always. Players are
+  matched by normalised name and birth date (ADR-010).
+- Career tables on each site link to team pages on *both* sites. Stints are
+  attributed to a league by the link's host (`pls_sites` seed).
+- Same terms of use as PlusLiga: private, non-commercial analysis.

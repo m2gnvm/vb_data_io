@@ -133,6 +133,9 @@ models:
         data_type: varchar
       - name: _loaded_at
         data_type: timestamp with time zone
+      - name: _identity_version
+        data_type: varchar
+        description: Fingerprint of the identity overrides this row was built with.
 
   - name: silver_match_sets
     data_tests:
@@ -183,3 +186,34 @@ models:
     columns:
       - name: canonical_id
         data_tests: [not_null]
+
+  - name: silver_player_identity_matches
+    description: >
+      Automatic cross-source player matches (same normalised name and birth
+      date, one player per source). Maps each matched source ID to the ID
+      minted from the highest-priority source (ADR-010).
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [entity_type, source_name, source_id]
+
+  - name: silver_identity_overrides
+    description: >
+      All identity overrides used by canonical_id(): manual (id_overrides
+      seed) first, then automatic player matches.
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [entity_type, source_name, source_id]
+    columns:
+      - name: match_rule
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [manual, name_and_birth_date]
+
+  - name: silver_team_match_candidates
+    description: >
+      Review list for cross-league team merges: teams from different sources
+      sharing a distinctive name word (city). Merge by adding a row to the
+      id_overrides seed; already_merged shows the current state.

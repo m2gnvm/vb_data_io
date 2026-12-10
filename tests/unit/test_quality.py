@@ -59,6 +59,17 @@ def test_freshness_warns_when_season_not_loaded(con: duckdb.DuckDBPyConnection) 
     assert freshness(con, date(2025, 10, 1)).status == "warn"
 
 
+def test_freshness_checks_every_competition(con: duckdb.DuckDBPyConnection) -> None:
+    # the second league stopped updating: the whole check fails and names it
+    con.execute(
+        "insert into gold.fct_match values ('m9', 'tauron1liga-2024', date '2024-09-20', 'tm_x')"
+    )
+    result = freshness(con, date(2024, 10, 25))
+    assert result.status == "fail"
+    assert "tauron1liga-2024: newest match 35 days old" in result.message
+    assert "plusliga-2024: newest match 5 days old" in result.message
+
+
 def test_row_count_baseline_then_detects_a_drop(con: duckdb.DuckDBPyConnection) -> None:
     first = row_count(con, "gold.fct_match")
     assert (first.status, first.observed) == ("pass", 2)

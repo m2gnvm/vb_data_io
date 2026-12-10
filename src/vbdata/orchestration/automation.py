@@ -1,7 +1,8 @@
 """When things run: the nightly crawl, declarative automation and alerts.
 
-- ``plusliga_nightly`` (schedule) crawls the current season at 05:00 Warsaw,
-  September to May. It starts *stopped*: turn it on in the UI.
+- ``plusliga_nightly`` and ``tauron1liga_nightly`` (schedules) crawl the
+  current season of each league at 05:00 Warsaw, September to May. They start
+  *stopped*: turn them on in the UI.
 - ``vbdata_automation`` (sensor) evaluates every asset's automation condition
   every 30 s: new pages → Bronze tables → dbt → quality checks.
 - ``transform_nightly`` (schedule, on by default) runs every dbt asset and the
@@ -12,38 +13,54 @@
 """
 
 import dagster as dg
+from dagster._core.definitions.unresolved_asset_job_definition import UnresolvedAssetJobDefinition
 
 from vbdata.orchestration.alerts import Alert, notify, run_url
-from vbdata.orchestration.ingest import PAGES
+from vbdata.orchestration.ingest import LEAGUE_ASSETS, LeagueAssets
 from vbdata.orchestration.seasons import resolve_seasons
 from vbdata.orchestration.serving import DASHBOARDS, READ_COPY
 from vbdata.orchestration.transform import vbdata_dbt
 
 WARSAW = "Europe/Warsaw"
 
-crawl_job = dg.define_asset_job(
-    "plusliga_crawl",
-    selection=dg.AssetSelection.assets(PAGES),  # partitioned by season (from the asset)
-    description="Crawl one PlusLiga season into Bronze HTML.",
-)
+
+def crawl_job_and_schedule(
+    assets: LeagueAssets, cron: str
+) -> tuple[UnresolvedAssetJobDefinition, dg.ScheduleDefinition]:
+    """Crawl job (one season partition per run) and nightly schedule of a league."""
+    league = assets.league
+    job = dg.define_asset_job(
+        f"{league.key}_crawl",
+        selection=dg.AssetSelection.assets(assets.pages_key),  # partitioned by season
+        description=f"Crawl one {league.name} season into Bronze HTML.",
+    )
+
+    @dg.schedule(
+        name=f"{league.key}_nightly",
+        job=job,
+        cron_schedule=cron,
+        execution_timezone=WARSAW,
+        default_status=dg.DefaultScheduleStatus.STOPPED,
+        description=f"Crawl the current {league.name} season (September to May).",
+    )
+    def nightly(context: dg.ScheduleEvaluationContext) -> dg.SkipReason | list[dg.RunRequest]:
+        when = context.scheduled_execution_time
+        seasons = resolve_seasons(None, when.date(), known=league.season_tour_ids)
+        if not seasons:
+            return dg.SkipReason(f"{when.date()} is off-season")
+        return [
+            dg.RunRequest(run_key=f"{season}-{when:%Y%m%d}", partition_key=str(season))
+            for season in seasons
+        ]
+
+    return job, nightly
 
 
-@dg.schedule(
-    job=crawl_job,
-    cron_schedule="0 5 * * *",
-    execution_timezone=WARSAW,
-    default_status=dg.DefaultScheduleStatus.STOPPED,
-)
-def plusliga_nightly(context: dg.ScheduleEvaluationContext) -> dg.SkipReason | list[dg.RunRequest]:
-    """Crawl the season of the scheduled day; nothing in summer."""
-    when = context.scheduled_execution_time
-    seasons = resolve_seasons(None, when.date())
-    if not seasons:
-        return dg.SkipReason(f"{when.date()} is off-season")
-    return [
-        dg.RunRequest(run_key=f"{season}-{when:%Y%m%d}", partition_key=str(season))
-        for season in seasons
-    ]
+# Both sites are crawled at 05:00 (different hosts, separate pools: in parallel).
+CRAWLS = {key: crawl_job_and_schedule(a, "0 5 * * *") for key, a in LEAGUE_ASSETS.items()}
+crawl_jobs = [job for job, _ in CRAWLS.values()]
+crawl_schedules = [schedule for _, schedule in CRAWLS.values()]
+crawl_job, plusliga_nightly = CRAWLS["plusliga"]
 
 
 transform_job = dg.define_asset_job(

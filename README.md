@@ -8,7 +8,7 @@ one canonical model, and builds analytics, match predictions and an AI
 assistant on top. It is built as an open lakehouse (S3 + Apache Iceberg,
 DuckDB, dbt, Dagster) designed to run for ~$5–30/month.
 
-> **Status:** M3 — orchestration. Dagster crawls PlusLiga nightly and keeps Bronze (HTML + Iceberg tables) → Silver → Gold (dbt + DuckDB) up to date as software-defined assets, with quality checks and alerts.
+> **Status:** M3 done, plus BI dashboards and a second league. Dagster crawls PlusLiga and TAURON 1. Liga nightly and keeps Bronze (HTML + Iceberg tables) → Silver → Gold (dbt + DuckDB) → dashboards up to date, with one identity for clubs and players across leagues.
 
 ## Documentation
 
@@ -39,7 +39,9 @@ uv run pytest                # run the tests
 
 ```bash
 uv run vbdata ingest plusliga --season 2024     # 1. Extract: raw pages into Bronze (~9 min first time)
+uv run vbdata ingest tauron1liga --season 2024  #    same for TAURON 1. Liga (second tier)
 uv run vbdata load plusliga                     # 2. Load: parse pages into Bronze Iceberg tables
+uv run vbdata load tauron1liga
 uv run vbdata dbt build                         # 3. Transform: dbt Silver + Gold, snapshot, tests
 ```
 
@@ -98,12 +100,17 @@ What you see in the UI (*Assets → Lineage*):
 
 | Assets | Built by | Runs |
 |---|---|---|
-| `bronze/plusliga_pages` (partitioned by season) | crawler | `plusliga_nightly` schedule, 05:00 Warsaw Sept–May (**off by default**: turn it on under *Automation*) |
-| `bronze/plusliga_*` (8 Iceberg tables) | loader | automatically when pages change |
+| `bronze/plusliga_pages`, `bronze/tauron1liga_pages` (partitioned by season) | crawler | `plusliga_nightly` / `tauron1liga_nightly` schedules, 05:00 Warsaw Sept–May (**off by default**: turn them on under *Automation*) |
+| `bronze/<league>_*` (8 Iceberg tables per league) | loader | automatically when that league's pages change |
 | `seeds/*`, `bronze/brz_*`, `silver/*`, `snapshots/*`, `gold/*` | dbt (one asset per model) | automatically when upstream changes, or when missing |
 
-- **Crawl / backfill seasons:** select `bronze/plusliga_pages` → *Materialize*
-  → pick partitions (e.g. `2023`, `2024`). Everything downstream follows.
+- **Crawl / backfill seasons:** select `bronze/plusliga_pages` (or
+  `bronze/tauron1liga_pages`) → *Materialize* → pick partitions (e.g. `2023`,
+  `2024`). Everything downstream follows.
+- **Clubs across leagues:** after a promotion or relegation, check
+  `silver.silver_team_match_candidates` and add the pair to
+  `transformations/dbt_vbdata/seeds/id_overrides.csv` (with a note). Players
+  are matched automatically by name and birth date (ADR-010).
 - **Checks:** every dbt test and the freshness / row-count / null-rate checks
   appear on the asset they check. History: `select * from ops.check_results`.
 - **Failures:** failed runs and failed checks are written to

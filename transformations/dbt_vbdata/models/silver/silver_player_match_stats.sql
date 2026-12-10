@@ -18,21 +18,23 @@
 -- only process pages loaded since the last run.
 with stats as (
     select *
-    from {{ ref('brz_plusliga__player_match_stats') }}
+    from {{ ref('brz_pls__player_match_stats') }}
     where _is_latest {{ loaded_since_last_run() }}
 ),
 
 matches as (
-    select match_id, home_team_id, away_team_id, {{ local_date('start_time') }} as match_date
-    from {{ ref('brz_plusliga__matches') }}
+    select
+        source_name, match_id, home_team_id, away_team_id,
+        {{ local_date('start_time') }} as match_date
+    from {{ ref('brz_pls__matches') }}
     where _is_latest
 ),
 
-stints as ({{ plusliga_career_stints() }}),
+stints as ({{ pls_career_stints() }}),
 
 rosters as (
-    select tour_id, player_id, team_id
-    from {{ ref('brz_plusliga__team_rosters') }}
+    select source_name, tour_id, player_id, team_id
+    from {{ ref('brz_pls__team_rosters') }}
     where _is_latest
 ),
 
@@ -42,7 +44,8 @@ resolved as (
         (
             select list(distinct s.team_source_id)
             from stints as s
-            where s.tour_id = st.tour_id
+            where s.source_name = st.source_name
+              and s.tour_id = st.tour_id
               and s.player_id = st.player_id
               and s.team_source_id in (m.home_team_id, m.away_team_id)
               and (s.date_from is null or s.date_from <= m.match_date)
@@ -52,20 +55,22 @@ resolved as (
             coalesce((
                 select list(s.team_source_id)
                 from stints as s
-                where s.tour_id = st.tour_id
+                where s.source_name = st.source_name
+                  and s.tour_id = st.tour_id
                   and s.player_id = st.player_id
                   and s.team_source_id in (m.home_team_id, m.away_team_id)
             ), []),
             coalesce((
                 select list(r.team_id)
                 from rosters as r
-                where r.tour_id = st.tour_id
+                where r.source_name = st.source_name
+                  and r.tour_id = st.tour_id
                   and r.player_id = st.player_id
                   and r.team_id in (m.home_team_id, m.away_team_id)
             ), [])
         )) as linked_teams
     from stats as st
-    left join matches as m using (match_id)
+    left join matches as m using (source_name, match_id)
 ),
 
 team_chosen as (
@@ -79,10 +84,12 @@ team_chosen as (
 )
 
 select
-    {{ canonical_id('match', 'match_id') }} as match_id,
-    {{ canonical_id('player', 'player_id') }} as player_id,
-    case when team_source_id is not null then {{ canonical_id('team', 'team_source_id') }} end
-        as team_id,
+    {{ canonical_id('match', 'match_id', 'source_name') }} as match_id,
+    {{ canonical_id('player', 'player_id', 'source_name') }} as player_id,
+    case
+        when team_source_id is not null
+            then {{ canonical_id('team', 'team_source_id', 'source_name') }}
+    end as team_id,
     sets_played,
     points_total,
     serve_total as serve_attempts,
@@ -107,7 +114,9 @@ select
     attack_blocked,
     attack_kills,
     block_points,
-    'plusliga' as source_name,
-    _source_record_id as source_record_id,
-    _loaded_at
+    source_name,
+    -- a page ID is only unique within its league site
+    source_name || ':' || _source_record_id as source_record_id,
+    _loaded_at,
+    {{ identity_version() }} as _identity_version
 from team_chosen

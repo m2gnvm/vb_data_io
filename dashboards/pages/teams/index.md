@@ -4,16 +4,41 @@ title: Teams
 
 How the teams compare on attack, serve, block and reception. All numbers are season totals over all phases.
 
-```sql seasons
-select season_id, season_name from vbdata.seasons order by start_year desc
+```sql leagues
+select distinct competition_id, competition_name, tier from vbdata.seasons order by tier
 ```
 
-<Dropdown data={seasons} name=season value=season_id label=season_name title="Season" />
+```sql seasons
+-- seasons of the selected league; the value is the start year, so switching
+-- league keeps the chosen year when that league has it
+select start_year, season_years
+from vbdata.seasons
+where competition_id = '${inputs.league.value}'
+order by start_year desc
+```
+
+<Dropdown data={leagues} name=league value=competition_id label=competition_name title="League" order="tier" />
+<Dropdown data={seasons} name=season value=start_year label=season_years title="Season" order="start_year desc" />
+
+```sql selected
+-- The season shown: the chosen year if this league has it, otherwise the
+-- league's latest season (switching league keeps a valid selection).
+select s.season_id, s.competition_name || ' ' || s.season_years as label
+from vbdata.seasons as s
+where s.competition_id = '${inputs.league.value}'
+    and s.start_year = coalesce(
+        (select start_year from ${seasons}
+            where cast(start_year as varchar) = '${inputs.season.value}'),
+        (select max(start_year) from ${seasons})
+    )
+```
+
+Showing **<Value data={selected} column=label />**
 
 ```sql teams
 select *
 from vbdata.team_season_stats
-where season_id = '${inputs.season.value}'
+where season_id = (select season_id from ${selected})
 order by wins desc, attack_efficiency desc
 ```
 

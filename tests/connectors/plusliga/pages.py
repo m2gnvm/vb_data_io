@@ -201,11 +201,14 @@ def player_page(
     team_id: int = 10,
     height: int = 198,
     career: list[tuple[int, str, str, str]] | None = None,
+    birth: str = "03.06.2000",
+    site: str = "https://www.tauronliga.pl",
+    tour: int = 47,
 ) -> str:
-    """``career``: (team_id, team_name, date_from, date_to) stints in season 47;
-    defaults to one stint at ``team_id`` for the whole season."""
+    """``career``: (team_id, team_name, date_from, date_to) stints in season
+    ``tour`` on ``site``; defaults to one stint at ``team_id`` for the season."""
     profile = f"""<div class="row">
-     <div class="number">Data urodzenia: <span><h3>03.06.2000</h3></span></div>
+     <div class="number">Data urodzenia: <span><h3>{birth}</h3></span></div>
      <div class="number">Pozycja: <span><h3>Przyjmujący</h3></span></div>
      <div class="number">Wzrost: <span><h3>{height}</h3></span></div>
      <div class="number">Waga: <span><h3>86</h3></span></div>
@@ -214,13 +217,14 @@ def player_page(
     career_rows = "".join(
         f"""<tr><td><small>{start}</small></td><td><small>{end}</small></td>
       <td><small>Przyjmujący</small></td><td>7</td>
-      <td><a href="https://www.tauronliga.pl/teams/id/{tid}/tour/47.html">{name}</a></td></tr>"""
+      <td><a href="{site}/teams/id/{tid}/tour/{tour}.html">{name}</a></td></tr>"""
         for tid, name, start, end in stints
     )
     # A stint in another league whose tour ID collides with ours must be ignored.
-    career_rows += """<tr><td><small>01.09.2020</small></td><td><small>31.05.2021</small></td>
+    other = "https://www.tauron1liga.pl" if "tauronliga.pl" in site else "https://www.tauronliga.pl"
+    career_rows += f"""<tr><td><small>01.09.2020</small></td><td><small>31.05.2021</small></td>
       <td><small>Libero</small></td><td>9</td>
-      <td><a href="https://www.tauron1liga.pl/teams/id/20/tour/47.html">Other league</a></td></tr>"""
+      <td><a href="{other}/teams/id/20/tour/{tour}.html">Other league</a></td></tr>"""
     career_table = f"""<table><thead><tr><th>data od</th><th>do</th><th>Pozycja</th><th>Numer</th>
       <th>Drużyna</th></tr></thead><tbody>{career_rows}</tbody></table>"""
     records = """<table><tbody><tr><td></td><td>Najwyższa liczba punktów</td><td>20</td>

@@ -1,7 +1,9 @@
-"""PlusLiga Bronze tables: parsed source records, exactly as the source has them.
+"""Bronze tables of a PLS league: parsed source records, exactly as the source has them.
 
 One Bronze HTML snapshot becomes rows in one or more tables (a match page
 gives one ``plusliga_matches`` row plus its ``plusliga_match_sets`` rows).
+Each league (source) has its own tables with the same schema, prefixed with
+the league key: ``plusliga_*``, ``tauron1liga_*``.
 Every version of every page is kept (append-only), with lineage columns.
 Field names and IDs are PLS's own; canonical IDs, deduplication and business
 rules are applied later in dbt.
@@ -11,7 +13,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
@@ -21,7 +23,6 @@ import structlog
 from pydantic import BaseModel
 from pyiceberg.catalog import Catalog
 
-from vbdata.connectors.plusliga import SOURCE_NAME
 from vbdata.connectors.plusliga.parsers import (
     ParseError,
     parse_match,
@@ -29,6 +30,7 @@ from vbdata.connectors.plusliga.parsers import (
     parse_schedule,
     parse_team_season,
 )
+from vbdata.connectors.plusliga.urls import PLUSLIGA, League
 from vbdata.ingestion.bronze import BronzeStore, Snapshot
 from vbdata.lakehouse.catalog import BRONZE
 from vbdata.lakehouse.tables import AppendResult, TableSpec, append_rows, loaded_snapshot_ids
@@ -113,6 +115,16 @@ ENTITY_TABLES: dict[str, tuple[TableSpec, tuple[TableSpec, ...]]] = {
 }
 ALL_TABLES = [spec for marker, children in ENTITY_TABLES.values() for spec in (*children, marker)]
 
+
+def for_league(spec: TableSpec, league: League) -> TableSpec:
+    """The same table for another league: plusliga_matches -> tauron1liga_matches."""
+    return replace(spec, name=spec.name.replace("plusliga_", f"{league.key}_", 1))
+
+
+def all_tables(league: League = PLUSLIGA) -> list[TableSpec]:
+    return [for_league(spec, league) for spec in ALL_TABLES]
+
+
 Rows = dict[str, list[dict[str, Any]]]
 
 
@@ -189,14 +201,16 @@ class BronzeLoad:
     errors: list[str] = field(default_factory=list)
 
 
-def load_bronze_tables(store: BronzeStore, catalog: Catalog) -> BronzeLoad:
-    """Append every Bronze snapshot that is not in the Bronze tables yet."""
+def load_bronze_tables(
+    store: BronzeStore, catalog: Catalog, league: League = PLUSLIGA
+) -> BronzeLoad:
+    """Append every Bronze snapshot of a league that is not in its Bronze tables yet."""
     report = BronzeLoad()
     loaded_at = datetime.now(UTC)
     for entity, (marker, children) in ENTITY_TABLES.items():
-        done = loaded_snapshot_ids(catalog, marker)
+        done = loaded_snapshot_ids(catalog, for_league(marker, league))
         batch: Rows = defaultdict(list)
-        for snap in store.iter_snapshots(SOURCE_NAME, entity):
+        for snap in store.iter_snapshots(league.key, entity):
             if snap.snapshot_id in done or snap.meta.ingestion_status != "parsed":
                 report.snapshots_skipped += 1
                 continue
@@ -220,8 +234,13 @@ def load_bronze_tables(store: BronzeStore, catalog: Catalog) -> BronzeLoad:
         # Children first, the marker table last: if a load is interrupted, the
         # snapshot is not marked as loaded and is retried (children dedupe by
         # _snapshot_id, so nothing is appended twice).
+        # rows are keyed by the PlusLiga spec names; write them to this league's tables
         for spec in (*children, marker):
-            result = append_rows(catalog, spec, batch.get(spec.name, []))
+            target = for_league(spec, league)
+            # Create the table even without rows: dbt reads every league's tables,
+            # so a league with no data yet must still have (empty) tables.
+            catalog.create_table_if_not_exists(target.identifier, schema=target.schema)
+            result = append_rows(catalog, target, batch.get(spec.name, []))
             report.results.append(result)
-            log.info("bronze_table_appended", table=spec.name, appended=result.appended)
+            log.info("bronze_table_appended", table=target.name, appended=result.appended)
     return report

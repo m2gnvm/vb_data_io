@@ -1,4 +1,11 @@
-"""A fake PlusLiga website for offline tests (synthetic pages, see pages.py)."""
+"""Fake PLS websites for offline tests (synthetic pages, see pages.py).
+
+FakeSite serves PlusLiga 2024/25 (www.tauronliga.pl, tour 47) and a small
+TAURON 1. Liga 2024/25 (www.tauron1liga.pl, tour 49) from one handler. On the
+1. Liga site, player 602 "P102" is the same person as PlusLiga player 102
+(same name and birth date, different site ID), and "Alpha Juniors" shares a
+distinctive name word with PlusLiga's "Team Alpha" (a merge candidate only).
+"""
 
 from __future__ import annotations
 
@@ -12,6 +19,11 @@ from vbdata.connectors.plusliga import urls
 
 SEASON = urls.SeasonRef.from_start_year(2024)  # tourId 47
 TOUR = SEASON.tour_id
+T1 = urls.TAURON1LIGA
+T1_SEASON = T1.season(2024)  # tourId 49
+T1_TOUR = T1_SEASON.tour_id
+GAMMA = (30, "Alpha Juniors")
+DELTA = (40, "Delta Club")
 ALPHA = (10, "Team Alpha")
 BETA = (20, "Team Beta")
 AFTER_SEASON = datetime(2025, 6, 1, tzinfo=UTC)
@@ -84,6 +96,43 @@ class FakeSite:
                 team_id=team_id,
                 height=self.heights[pid],
                 career=careers.get(pid),
+            )
+        site.update(self.first_league_pages())
+        return site
+
+    def first_league_pages(self) -> dict[str, str]:
+        base = T1.base_url
+        site = {
+            urls.schedule_url(T1_TOUR, base): pages.schedule_page(
+                [pages.Game(2001, GAMMA, DELTA, when="14.09.2024, 18:00")]
+            ),
+            urls.match_url(2001, base): pages.match_page(
+                pages.MatchInfo(2001, GAMMA, DELTA, when="14.09.2024, 18:00", mvp=(602, "P102"))
+            ),
+            urls.team_season_url(T1_TOUR, 30, base): pages.team_page(
+                T1_TOUR,
+                GAMMA[1],
+                [(602, "P102", 4, "Rozgrywający"), (603, "P603", 5, "Przyjmujący")],
+            ),
+            urls.team_season_url(T1_TOUR, 40, base): pages.team_page(
+                T1_TOUR,
+                DELTA[1],
+                [(701, "P701", 6, "Atakujący"), (702, "P702", 8, "Środkowy")],
+            ),
+        }
+        for pid, team, points in (
+            (602, GAMMA, 30),
+            (603, GAMMA, 30),
+            (701, DELTA, 25),
+            (702, DELTA, 20),
+        ):
+            site[urls.player_season_url(T1_TOUR, pid, base)] = pages.player_page(
+                f"P{pid}" if pid != 602 else "P102",  # 602 is PlusLiga's P102
+                team[1],
+                [pages.StatsRow(2001, points=points)],
+                team_id=team[0],
+                site=base,
+                tour=T1_TOUR,
             )
         return site
 

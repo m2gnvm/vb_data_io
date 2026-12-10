@@ -1,4 +1,4 @@
-# How VBdata.io was built (M0–M3 + BI), step by step
+# How VBdata.io was built (M0–M3, BI, second league), step by step
 
 This guide explains the platform as if you built it yourself from an empty
 folder. Each step covers **what** you do, **why** you do it, **how** it
@@ -39,8 +39,9 @@ tauronliga.pl ─► Bronze HTML ─► Bronze Iceberg tables ─► bronze ─�
 15. [Step 14: Run it end to end](#step-14-run-it-end-to-end)
 16. [Step 15: Orchestrate with Dagster (M3)](#step-15-orchestrate-with-dagster-m3)
 17. [Step 16: BI dashboards with Evidence](#step-16-bi-dashboards-with-evidence)
-18. [Key decisions and trade-offs](#key-decisions-and-trade-offs)
-19. [Known limitations](#known-limitations)
+18. [Step 17: A second league and identity across sources](#step-17-a-second-league-and-identity-across-sources)
+19. [Key decisions and trade-offs](#key-decisions-and-trade-offs)
+20. [Known limitations](#known-limitations)
 18. [Exercises: rebuild it yourself](#exercises-rebuild-it-yourself)
 
 ---
@@ -1040,6 +1041,102 @@ runs Evidence's live-reload server on :3002.
 
 ---
 
+## Step 17: A second league and identity across sources
+
+**What:** add TAURON 1. Liga (second tier) next to PlusLiga, so that a club
+promoted from 1. Liga, or a player who moves down, stays **one** team or
+player in Gold. This prepares for a CEV source, where the same Polish clubs
+appear again.
+
+### 17.1 Investigate before designing (three requests)
+
+Before writing code, look at the new site:
+- `robots.txt` allows everything;
+- the schedule page has the same markup, and the **unchanged** PlusLiga parser
+  read 240 matches and 16 teams;
+- the season selector shows tour IDs from the **same sequence** (1. Liga
+  2026/27 = 55, PlusLiga = 53).
+
+Then the question that decides the design: **are the IDs shared?** Compare a
+club that played in both leagues. Stal Nysa is `68` on PlusLiga and `90` on
+1. Liga, so **team IDs are per site**. Later, with data loaded, 64 of 70
+matched players turned out to have the *same* player ID on both sites. Teams
+and players behave differently, and the design has to handle both.
+
+### 17.2 One connector, one source per site
+
+A source is defined by its **ID space**, not by its software. Same software
+means one connector, parametrised by a `League` (key, name, URL,
+season → tour IDs). Different ID spaces mean separate sources:
+
+```text
+data/bronze/source=plusliga/…        bronze.plusliga_*      mint('plusliga', …)
+data/bronze/source=tauron1liga/…     bronze.tauron1liga_*   mint('tauron1liga', …)
+```
+
+In dbt, each league keeps its own Bronze views, and **union views**
+(`brz_pls__matches` = PlusLiga ∪ 1. Liga + `source_name`) are the only thing
+Silver reads. Every Silver model gained `source_name`. Seasons became
+per competition (`tauron1liga-2026`), from the `pls_tours` seed. **No Gold model
+changed**: a league is just a `competition_id`. That's the test of a good
+Silver layer.
+
+In Dagster, a **factory** builds the Extract + Load assets per league. Each
+gets its own season partitions, crawl job, nightly schedule and HTTP pool, so
+both sites are crawled in parallel and each politely. The transformation
+stays one graph.
+
+### 17.3 Identity: deterministic, then merged by evidence
+
+Canonical IDs are still minted per source (ADR-006). Merges are
+**overrides** that `canonical_id()` checks first:
+
+| Entity | Evidence | How |
+|---|---|---|
+| Player | same normalised name **and** birth date, one player per source | automatic: `silver_player_identity_matches`. The ID is minted from the higher-priority source (`sources` seed) |
+| Team | names share a distinctive word (city); a person confirms | `silver_team_match_candidates` proposes, the `id_overrides` seed (with a `note`) decides |
+
+Why automate players but not teams? A player's name and birth date are
+stable facts. A team's name is a sponsor (`ICT PIERROT Czarni Radom` vs
+`Enea Czarni Radom`), and a wrong team merge silently corrupts standings.
+A guard test catches mistakes: **a club can't play in two leagues in the
+same season** (`assert_team_one_league_per_season`).
+
+Details that mattered:
+- `strip_accents` doesn't map Polish **ł** ("Paweł" became `pawe`), so
+  `person_key` maps ł → l first. CEV writes "Pawel".
+- Ambiguity isn't resolved by guessing: a (name, birth date) group with two
+  players from one source isn't merged at all.
+
+### 17.4 The bug only the new data could show
+
+`canonical_id()` looks up overrides in a **correlated subquery**. A caller
+that passed an unqualified column (`'source_name'`) got it bound to the
+**overrides table's own** `source_name` column, so the condition compared
+the column with itself. While the overrides table was empty this was
+invisible. The moment automatic player matches filled it, a model failed with
+"more than one row returned by a subquery". Worse, other models could have
+silently picked a *wrong* canonical ID. The fix: the macro reads the
+overrides through private column names (`_o_source_name`, …), so caller
+expressions can never be captured.
+
+Lesson: SQL macros that wrap correlated subqueries need **hygienic names**,
+just like macros in any language.
+
+### 17.5 Test it end to end
+
+The fake site now serves a small 1. Liga too. Player 602 on the 1. Liga site
+is "P102", the same name and birth date as PlusLiga player 102, and the
+integration test asserts:
+- one canonical player, with match stats in both `plusliga-2024` and `tauron1liga-2024`;
+- separate standings per league;
+- "Alpha Juniors" proposed as a merge candidate for "Team Alpha", but **not** merged.
+
+The first run failed because `person_key` dropped digits, so every fake name
+became `p`. The ambiguity rule then correctly refused to merge.
+
+---
+
 ## Key decisions and trade-offs
 
 | Decision | Why | Trade-off |
@@ -1057,6 +1154,8 @@ runs Evidence's live-reload server on :3002.
 | Season partitions + declarative automation (ADR-008) | Backfill = select partitions; each layer updates when its inputs do | No-op and missing cases need explicit conditions |
 | dbt as assets via dagster-dbt (ADR-008) | One lineage graph; dbt tests are asset checks; one `dbt build` process | Asset keys follow dbt schemas, which can surprise at first |
 | One-slot pools: `duckdb`, `plusliga_http` (ADR-008) | One DuckDB writer; polite crawling across runs | Steps wait in queue locally |
+| One source per league site, union in Silver (ADR-010) | IDs are per site; Gold unchanged by a new league | One more Bronze table set per league |
+| Players merged automatically, teams by review (ADR-010) | Stable evidence vs sponsor-changing names | Team merges need a human |
 | Evidence for BI, built by Dagster (ADR-009) | BI as code in git; static site; always current; strict build catches broken pages | Vendor moved on, so versions are pinned; ~2 min builds |
 | Checks over time + alerts (ADR-008) | Catch silent drops that dbt tests can't see; alerts reach a human | Thresholds need tuning as data grows |
 | Strict parsers | Site changes fail loudly | A redesign stops ingestion until fixed (intended) |

@@ -29,7 +29,7 @@ and supersedes its stack tables where they differ. The build order is in
 ## 2. Architecture
 
 ```text
-External sources (PlusLiga, Tauron Liga, CEV, FIVB, CSV)
+External sources (PlusLiga, TAURON 1. Liga, CEV, FIVB, CSV)
         │
         │  Python connectors: HTTPX + Pydantic (+ optional dlt)
         ▼
@@ -229,6 +229,7 @@ Catalog, Athena, Lambda and CloudFront are cents or free tier at this scale).
 - ADR-007: Handling source corrections and history (written)
 - ADR-008: Dagster for orchestration: assets, dbt as assets, one DuckDB writer (written)
 - ADR-009: BI dashboards with Evidence (open-source framework), built by Dagster (written)
-- ADR-010: Restricting LLM-generated SQL
-- ADR-011: Serverless serving (Lambda) instead of Fargate + ALB
-- ADR-012: Data licensing and what may be published (see `docs/sources/plusliga.md`)
+- ADR-010: More leagues as separate sources, one identity across them (written)
+- ADR-011: Restricting LLM-generated SQL
+- ADR-012: Serverless serving (Lambda) instead of Fargate + ALB
+- ADR-013: Data licensing and what may be published (see `docs/sources/plusliga.md`)

@@ -11,7 +11,7 @@ import typer
 from vbdata.config import Settings
 from vbdata.connectors.plusliga.bronze_tables import load_bronze_tables
 from vbdata.connectors.plusliga.crawler import PlusLigaCrawler
-from vbdata.connectors.plusliga.urls import SeasonRef
+from vbdata.connectors.plusliga.urls import LEAGUES
 from vbdata.ingestion.bronze import BronzeStore
 from vbdata.ingestion.http import PoliteHttpClient
 from vbdata.lakehouse.catalog import open_catalog
@@ -23,6 +23,7 @@ app = typer.Typer(help="VBdata.io - turn every rally into intelligence.", no_arg
 
 class Source(StrEnum):
     PLUSLIGA = "plusliga"
+    TAURON1LIGA = "tauron1liga"
 
 
 SeasonOpt = Annotated[
@@ -52,11 +53,16 @@ def ingest(
     store = BronzeStore(settings.bronze_dir)
     failed = False
     with PoliteHttpClient(settings.user_agent, settings.request_interval_s) as client:
+        league = LEAGUES[source.value]
         crawler = PlusLigaCrawler(
-            client, store, refresh_window=timedelta(days=refresh_days), full_refresh=full_refresh
+            client,
+            store,
+            refresh_window=timedelta(days=refresh_days),
+            full_refresh=full_refresh,
+            league=league,
         )
         for year in season:
-            manifest = crawler.ingest_season(SeasonRef.from_start_year(year))
+            manifest = crawler.ingest_season(league.season(year))
             typer.echo(
                 f"{source.value} {manifest.params['season']}: {manifest.status}, "
                 f"{manifest.http_requests} requests, {manifest.counts}"
@@ -74,7 +80,9 @@ def load(source: Source) -> None:
     """Parse Bronze snapshots into Bronze Iceberg tables (append-only, idempotent)."""
     settings = Settings.from_env()
     report = load_bronze_tables(
-        BronzeStore(settings.bronze_dir), open_catalog(settings.lakehouse_dir)
+        BronzeStore(settings.bronze_dir),
+        open_catalog(settings.lakehouse_dir),
+        LEAGUES[source.value],
     )
     typer.echo(
         f"{source.value}: {report.snapshots_loaded} snapshots loaded, "

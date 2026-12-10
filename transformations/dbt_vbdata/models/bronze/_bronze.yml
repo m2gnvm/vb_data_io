@@ -37,3 +37,39 @@ models:
       - unique_combination_of_columns:
           arguments:
             combination_of_columns: [_snapshot_id, match_id]
+  - name: brz_tauron1liga__schedule
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [_snapshot_id, match_id]
+  - name: brz_tauron1liga__matches
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [_snapshot_id]
+  - name: brz_tauron1liga__match_sets
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [_snapshot_id, set_number]
+  - name: brz_tauron1liga__team_seasons
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [_snapshot_id]
+  - name: brz_tauron1liga__team_rosters
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [_snapshot_id, player_id]
+  - name: brz_tauron1liga__players
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [_snapshot_id]
+  - name: brz_tauron1liga__player_careers
+  - name: brz_tauron1liga__player_match_stats
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [_snapshot_id, match_id]

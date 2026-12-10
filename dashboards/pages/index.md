@@ -1,12 +1,39 @@
 ---
-title: PlusLiga
+title: Polish volleyball
 ---
 
-```sql seasons
-select season_id, season_name from vbdata.seasons order by start_year desc
+PlusLiga and TAURON 1. Liga: pick a league, then a season. Every number below is for that league and season.
+
+```sql leagues
+select distinct competition_id, competition_name, tier from vbdata.seasons order by tier
 ```
 
-<Dropdown data={seasons} name=season value=season_id label=season_name title="Season" />
+```sql seasons
+-- seasons of the selected league; the value is the start year, so switching
+-- league keeps the chosen year when that league has it
+select start_year, season_years
+from vbdata.seasons
+where competition_id = '${inputs.league.value}'
+order by start_year desc
+```
+
+<Dropdown data={leagues} name=league value=competition_id label=competition_name title="League" order="tier" />
+<Dropdown data={seasons} name=season value=start_year label=season_years title="Season" order="start_year desc" />
+
+```sql selected
+-- The season shown: the chosen year if this league has it, otherwise the
+-- league's latest season (switching league keeps a valid selection).
+select s.season_id, s.competition_name || ' ' || s.season_years as label
+from vbdata.seasons as s
+where s.competition_id = '${inputs.league.value}'
+    and s.start_year = coalesce(
+        (select start_year from ${seasons}
+            where cast(start_year as varchar) = '${inputs.season.value}'),
+        (select max(start_year) from ${seasons})
+    )
+```
+
+Showing **<Value data={selected} column=label />**
 
 ```sql kpis
 select
@@ -16,7 +43,7 @@ select
     avg(attendance) as avg_attendance,
     avg(home_points + away_points) as points_per_match
 from vbdata.match_results
-where season_id = '${inputs.season.value}'
+where season_id = (select season_id from ${selected})
 ```
 
 <BigValue data={kpis} value=matches title="Matches played" />
@@ -27,7 +54,7 @@ where season_id = '${inputs.season.value}'
 
 ## Standings
 
-Regular season. PlusLiga ranks by table points (3:0 and 3:1 earn 3 points, 3:2 earns 2, 2:3 earns 1), then wins, set ratio and point ratio.
+Regular season. Both leagues rank by table points (3:0 and 3:1 earn 3 points, 3:2 earns 2, 2:3 earns 1), then wins, set ratio and point ratio.
 
 ```sql standings
 select
@@ -42,7 +69,7 @@ select
     point_ratio,
     team_link
 from vbdata.standings
-where season_id = '${inputs.season.value}'
+where season_id = (select season_id from ${selected})
 order by position
 ```
 
@@ -63,7 +90,7 @@ order by position
 ```sql race
 select round, team_name, league_points, position
 from vbdata.standings_by_round
-where season_id = '${inputs.season.value}'
+where season_id = (select season_id from ${selected})
 order by round, position
 ```
 
@@ -91,7 +118,7 @@ order by round, position
 ```sql latest
 select match_date, home_team_name, score, away_team_name, set_scores, mvp_name, home_link
 from vbdata.match_results
-where season_id = '${inputs.season.value}'
+where season_id = (select season_id from ${selected})
 order by match_date desc, start_time desc
 limit 10
 ```
@@ -110,7 +137,7 @@ limit 10
 ```sql upcoming
 select match_date, start_time, kickoff_local, is_time_confirmed, team_a_name, team_b_name, phase_label
 from vbdata.fixtures
-where season_id = '${inputs.season.value}'
+where season_id = (select season_id from ${selected})
 order by match_date, start_time
 limit 10
 ```
@@ -135,4 +162,4 @@ Times are Polish local time. An empty time means PLS hasn't confirmed the hour y
 select last_loaded_at, last_match_date from vbdata.data_status
 ```
 
-<small>Data as of <Value data={status} column=last_loaded_at fmt="d mmm yyyy HH:MM" /> UTC · latest match <Value data={status} column=last_match_date fmt="d mmm yyyy" /> · source: plusliga.pl (private, non-commercial analysis)</small>
+<small>Data as of <Value data={status} column=last_loaded_at fmt="d mmm yyyy HH:MM" /> UTC · latest match <Value data={status} column=last_match_date fmt="d mmm yyyy" /> · sources: plusliga.pl, tauron1liga.pl (private, non-commercial analysis)</small>

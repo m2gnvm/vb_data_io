@@ -20,6 +20,8 @@ on-run-start:
   - "create schema if not exists bronze_lake"
 
 vars:
+  # PLS league sites loaded into Bronze (same schema); Silver unions them.
+  pls_sources: [plusliga, tauron1liga]
   # Allowed gap (points) when reconciling player stats with set scores;
   # PLS data is occasionally off by one point (see docs/sources/plusliga.md).
   reconciliation_tolerance: 2
