@@ -31,6 +31,20 @@ models:
                 to: ref('silver_teams')
                 field: team_id
 
+  - name: silver_schedule
+    description: >
+      Every match on the newest schedule page of each season, played or not
+      (fixtures). start_time is NULL until PLS confirms the hour.
+    columns:
+      - name: match_id
+        data_tests: [unique, not_null]
+      - name: match_date
+        data_tests: [not_null]
+      - name: team_a_id
+        data_tests: [not_null]
+      - name: team_b_id
+        data_tests: [not_null]
+
   - name: silver_venues
     columns:
       - name: venue_id

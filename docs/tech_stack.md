@@ -130,7 +130,7 @@ with metric formulas (attack efficiency, positive reception %) defined once.
 
 | Tool | Use case |
 |---|---|
-| **Evidence.dev** | Dashboards as code (SQL + Markdown), built into a static site. Pages: competition standings, team profile, player comparison, match detail. Hosted for free on S3 + CloudFront or GitHub Pages. |
+| **Evidence (open-source framework)** | Dashboards as code (SQL + Markdown) in `dashboards/`, built into a static site by the Dagster asset `serving/dashboards` and served by nginx locally (S3 + CloudFront later). Pages: standings and table race, teams (skills vs league), team pages, player leaderboards and pages, matches and fixtures. Pinned versions (ADR-009). |
 | **FastAPI** | Public read API: `/competitions`, `/matches/{id}`, `/teams/{id}/form`, `/players/{id}/stats`. OpenAPI docs out of the box. |
 | **AWS Lambda** (+ Mangum, function URL or API Gateway HTTP API) | Runs FastAPI serverless. Queries a compact Gold export (DuckDB / Parquet in S3). Pay per request; free tier covers a portfolio project. |
 | **Streamlit** *(optional)* | Quick internal tools (identity-resolution review, data-quality explorer). |
@@ -228,7 +228,7 @@ Catalog, Athena, Lambda and CloudFront are cents or free tier at this scale).
 - ADR-006: Canonical IDs and the source ID crosswalk (written)
 - ADR-007: Handling source corrections and history (written)
 - ADR-008: Dagster for orchestration: assets, dbt as assets, one DuckDB writer (written)
-- ADR-009: Restricting LLM-generated SQL
-- ADR-010: Serverless serving (Lambda) instead of Fargate + ALB
-- ADR-011: Evidence.dev vs Streamlit for dashboards
+- ADR-009: BI dashboards with Evidence (open-source framework), built by Dagster (written)
+- ADR-010: Restricting LLM-generated SQL
+- ADR-011: Serverless serving (Lambda) instead of Fargate + ALB
 - ADR-012: Data licensing and what may be published (see `docs/sources/plusliga.md`)

@@ -114,10 +114,14 @@ def test_nightly_transform_catches_up_on_everything() -> None:
     assert schedule.default_status == dg.DefaultScheduleStatus.RUNNING
 
 
-def test_duckdb_steps_retry_on_lock_errors() -> None:
-    policy = GRAPH.assets_def_for_key(key("silver", "silver_matches")).op.retry_policy
-    assert policy is not None
-    assert policy.max_retries == 3
+def test_only_lock_errors_are_retried() -> None:
+    from vbdata.orchestration.transform import is_lock_error
+
+    # dbt: no blanket retry policy, failed tests must fail (and alert) at once
+    assert GRAPH.assets_def_for_key(key("silver", "silver_matches")).op.retry_policy is None
+    lock = RuntimeError('IO Error: Could not set lock on file "/data/gold/vbdata.duckdb"')
+    assert is_lock_error(lock)
+    assert not is_lock_error(RuntimeError("Failure in test assert_player_points_reconcile"))
 
 
 def test_read_copy_follows_gold(tmp_path: Path) -> None:
@@ -137,3 +141,11 @@ def test_read_copy_follows_gold(tmp_path: Path) -> None:
         assert reader.execute("select x from gold.t").fetchall() == [(42,)]
         # a reader holding the copy does not block the next publish
         publish_read_copy(source, target)
+
+
+def test_dashboards_follow_the_read_copy() -> None:
+    from vbdata.orchestration.serving import DASHBOARDS, DASHBOARDS_DIR, READ_COPY
+
+    assert GRAPH.get(DASHBOARDS).parent_keys == {READ_COPY}
+    assert DASHBOARDS in defs.resolve_job_def("transform_all").asset_layer.selected_asset_keys
+    assert (DASHBOARDS_DIR / "sources" / "vbdata" / "connection.yaml").exists()

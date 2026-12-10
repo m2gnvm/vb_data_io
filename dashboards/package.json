@@ -1,0 +1,26 @@
+{
+  "name": "vbdata-dashboards",
+  "version": "0.1.0",
+  "private": true,
+  "description": "VBdata.io BI dashboards (Evidence, BI as code) over the Gold read copy",
+  "scripts": {
+    "sources": "evidence sources",
+    "dev": "evidence dev --host 0.0.0.0 --port 3002",
+    "build": "evidence build",
+    "build:strict": "evidence build:strict",
+    "preview": "evidence preview"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "type": "module",
+  "dependencies": {
+    "@evidence-dev/core-components": "5.4.2",
+    "@evidence-dev/duckdb": "2.0.1",
+    "@evidence-dev/evidence": "40.1.8"
+  },
+  "devDependencies": {
+    "typescript": "5.4.2"
+  },
+  "//": "typescript is pinned to the exact version Evidence 40.1.8 declares as a peer (5.4.2)."
+}

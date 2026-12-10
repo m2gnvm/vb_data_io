@@ -1,0 +1,6 @@
+# The read copy published by Dagster after every Gold update
+# (serving/duckdb_read_copy). Path is relative to this folder.
+name: vbdata
+type: duckdb
+options:
+  filename: ../../../data/gold/vbdata_read.duckdb

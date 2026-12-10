@@ -32,3 +32,50 @@ models:
       - unique_combination_of_columns:
           arguments:
             combination_of_columns: [season_id, player_id, team_id]
+
+  - name: mart_team_season_stats
+    description: >
+      One row per team and season (all phases): results, skill totals, per-set
+      rates, efficiencies, and the same skills conceded to opponents (opp_*).
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [season_id, team_id]
+    columns:
+      - name: team_name
+        data_tests: [not_null]
+      - name: attack_efficiency
+        data_tests:
+          - not_null
+          - value_between:
+              arguments: {min_value: -1, max_value: 1}
+
+  - name: mart_standings_by_round
+    description: >
+      Regular-season table after every round, derived from match results
+      (cumulative over rounds 1..N; postponed matches count in their round).
+    data_tests:
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [season_id, round, team_id]
+      - unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [season_id, round, position]
+
+  - name: mart_fixtures
+    description: Upcoming matches (on the schedule, not completed). start_time NULL until confirmed.
+    columns:
+      - name: match_id
+        data_tests: [unique, not_null]
+      - name: match_date
+        data_tests: [not_null]
+
+  - name: mart_match_results
+    description: Completed matches with team names, score, set scores and MVP, for display.
+    columns:
+      - name: match_id
+        data_tests: [unique, not_null]
+      - name: home_team_name
+        data_tests: [not_null]
+      - name: away_team_name
+        data_tests: [not_null]

@@ -1,0 +1,11 @@
+# Evidence (open-source framework, MIT): pages are Markdown + SQL in pages/,
+# data comes from sources/vbdata (the Gold read copy, see README).
+appearance:
+  default: system
+  switcher: true
+
+plugins:
+  components:
+    "@evidence-dev/core-components": {}
+  datasources:
+    "@evidence-dev/duckdb": {}

@@ -16,7 +16,7 @@ import dagster as dg
 from vbdata.orchestration.alerts import Alert, notify, run_url
 from vbdata.orchestration.ingest import PAGES
 from vbdata.orchestration.seasons import resolve_seasons
-from vbdata.orchestration.serving import READ_COPY
+from vbdata.orchestration.serving import DASHBOARDS, READ_COPY
 from vbdata.orchestration.transform import vbdata_dbt
 
 WARSAW = "Europe/Warsaw"
@@ -48,8 +48,9 @@ def plusliga_nightly(context: dg.ScheduleEvaluationContext) -> dg.SkipReason | l
 
 transform_job = dg.define_asset_job(
     "transform_all",
-    # every dbt asset (with its checks) and the read copy for DBeaver
-    selection=dg.AssetSelection.assets(vbdata_dbt) | dg.AssetSelection.assets(READ_COPY),
+    # every dbt asset (with its checks), the read copy and the dashboards
+    selection=dg.AssetSelection.assets(vbdata_dbt)
+    | dg.AssetSelection.assets(READ_COPY, DASHBOARDS),
     description="dbt build of every Silver and Gold asset, then the quality checks.",
 )
 

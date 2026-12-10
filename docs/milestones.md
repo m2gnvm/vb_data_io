@@ -178,15 +178,18 @@ cost under control.
 **Goal:** people can explore the data.
 
 **Build:**
-- **Evidence.dev** site: competition standings, match detail (set scores),
-  team profile (form, efficiencies), player comparison (position-aware).
-  Built in CI, hosted on S3 + CloudFront or GitHub Pages.
+- ✅ (local, before M4) **Evidence** site in `dashboards/`: standings and table
+  race, teams (attack vs defence, skills per set), team pages (form, position
+  by round, vs league average, players), player leaderboards and pages,
+  matches and fixtures. Built by the Dagster asset `serving/dashboards` after
+  every Gold update, served by nginx on :3001 (ADR-009).
+- Hosting on S3 + CloudFront (only with synthetic or permitted data).
 - **FastAPI** read API: `/competitions`, `/seasons/{id}/matches`,
   `/matches/{id}`, `/teams/{id}`, `/teams/{id}/form`, `/players/{id}/stats`.
   Pagination, response models, OpenAPI docs.
 - Deploy API on **Lambda** (Mangum) behind a function URL or API Gateway
   HTTP API; it queries a compact Gold export (DuckDB/Parquet on S3).
-- Dagster asset that refreshes the Gold export and triggers a dashboard rebuild.
+- ✅ Dagster asset that rebuilds the dashboards after a Gold update (`serving/dashboards`).
 
 **Definition of done:**
 - Public dashboard URL and API URL in the README.

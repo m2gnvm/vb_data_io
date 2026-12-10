@@ -9,3 +9,6 @@ data
 transformations/dbt_vbdata/target
 transformations/dbt_vbdata/logs
 .env
+dashboards/node_modules
+dashboards/build
+dashboards/.evidence

@@ -3,8 +3,9 @@
 #   docker compose up -d --build     # UI: http://localhost:3000
 #   docker compose down              # stop (data stays in ./data and the db volume)
 #
-# Three containers: Postgres (run history), the webserver (UI) and the daemon
-# (schedules, sensors, run queue; it also executes the runs). Source code and
+# Containers: Postgres (run history), the Dagster webserver (UI, :3000) and
+# daemon (schedules, sensors, run queue; it also executes the runs), and nginx
+# serving the Evidence dashboards (:3001). Source code and
 # the dbt project are mounted, so edits need no rebuild: reload the code
 # location in the UI. Local only: the UI has no login.
 # Bind mounts use `:z` so they also work with SELinux (Fedora, RHEL).
@@ -28,10 +29,13 @@ x-dagster: &dagster
     # file paths, so the CLI, `dagster dev` and Docker can share one lakehouse.
     VBDATA_DATA_DIR: ${PWD}/data
     VBDATA_DAGSTER_URL: http://localhost:3000
+    # dbt state with container paths, never shared with the host CLI's target/
+    DBT_TARGET_PATH: /opt/dagster/home/storage/dbt-target
   volumes:
     - ./data:${PWD}/data:z
     - ./src:/opt/vbdata/src:z
     - ./transformations:/opt/vbdata/transformations:z
+    - ./dashboards:/opt/vbdata/dashboards:z
     - dagster-storage:/opt/dagster/home/storage
   depends_on:
     postgres:
@@ -65,6 +69,33 @@ services:
   dagster-daemon:
     <<: *dagster
     command: ["dagster-daemon", "run", "-w", "/opt/dagster/home/workspace.yaml"]
+
+  # The dashboards as a static site (built by the Dagster asset serving/dashboards),
+  # served like S3/CloudFront would serve it later. http://localhost:3001
+  dashboards:
+    image: nginx:1.27-alpine
+    ports:
+      - "3001:80"
+    volumes:
+      - ./dashboards:/site:ro,z
+      - ./deploy/nginx/dashboards.conf:/etc/nginx/conf.d/default.conf:ro,z
+
+  # Live-reload editing of dashboard pages: docker compose --profile dev up -d
+  # http://localhost:3002 (reads the same Gold read copy).
+  dashboards-dev:
+    profiles: ["dev"]
+    image: node:22-bookworm-slim
+    user: "${DAGSTER_UID:-1000}:0"
+    working_dir: /app
+    environment:
+      HOME: /tmp
+      npm_config_cache: /tmp/.npm
+    command: ["sh", "-c", "npm ci --no-audit --no-fund && npm run sources && npm run dev"]
+    ports:
+      - "3002:3002"
+    volumes:
+      - ./dashboards:/app:z
+      - ./data/gold:/data/gold:z
 
 volumes:
   dagster-db:

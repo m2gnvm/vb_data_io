@@ -1,4 +1,4 @@
-# How VBdata.io was built (M0–M3), step by step
+# How VBdata.io was built (M0–M3 + BI), step by step
 
 This guide explains the platform as if you built it yourself from an empty
 folder. Each step covers **what** you do, **why** you do it, **how** it
@@ -38,8 +38,9 @@ tauronliga.pl ─► Bronze HTML ─► Bronze Iceberg tables ─► bronze ─�
 14. [Step 13: Test the whole pipeline](#step-13-test-the-whole-pipeline)
 15. [Step 14: Run it end to end](#step-14-run-it-end-to-end)
 16. [Step 15: Orchestrate with Dagster (M3)](#step-15-orchestrate-with-dagster-m3)
-17. [Key decisions and trade-offs](#key-decisions-and-trade-offs)
-18. [Known limitations](#known-limitations)
+17. [Step 16: BI dashboards with Evidence](#step-16-bi-dashboards-with-evidence)
+18. [Key decisions and trade-offs](#key-decisions-and-trade-offs)
+19. [Known limitations](#known-limitations)
 18. [Exercises: rebuild it yourself](#exercises-rebuild-it-yourself)
 
 ---
@@ -953,6 +954,92 @@ time, and who hears about a failure. Model those, and the code is small.
 
 ---
 
+## Step 16: BI dashboards with Evidence
+
+**What:** turn Gold into pages people can explore (standings, team and player
+performance, fixtures) without writing SQL, and keep them current automatically.
+
+### 16.1 Model for the dashboard first (dbt), then draw it
+
+The first question isn't "which chart?" but "which table makes this chart a
+`select`?". Every calculation goes into a tested dbt mart. The page only
+filters and displays, so dashboards can't disagree with the metric definitions.
+
+| Mart | Grain | Powers |
+|---|---|---|
+| `mart_team_season_stats` | team × season | skills per set, efficiencies, and `opp_*`: what opponents achieved *against* the team (defence) |
+| `mart_standings_by_round` | team × season × round | table race |
+| `mart_fixtures` | upcoming match | next matches (from the new `silver_schedule`) |
+| `mart_match_results` | completed match | readable results: names, `25:21, 23:25, …`, MVP, local kick-off time |
+
+Two modelling ideas worth noticing:
+- **Defence from the opponent's numbers.** There is no "defence" column at
+  the source, but each team's conceded attack efficiency is just the
+  opponents' attack stats, grouped by `opponent_team_id`. One `union all` of
+  `fct_player_match_stats` with the team and opponent swapped gives both sides.
+- **History you can derive needs no snapshots.** The table after round N is
+  a cumulative sum of immutable results over rounds 1..N, built on a
+  team × round *grid* so a team that didn't play still has a row. A singular
+  test checks that the last round equals `mart_standings`.
+
+### 16.2 Why Evidence, and the catch
+
+Evidence pages are Markdown with SQL blocks and components:
+
+````markdown
+```sql standings
+select position, team_name, league_points, team_link
+from vbdata.standings where season_id = '${inputs.season.value}'
+```
+
+<DataTable data={standings} link=team_link />
+````
+
+That gives BI as code: reviewed in git, diffable, and built into a static
+site (cheap and safe to host). `sources/vbdata/*.sql` are run once per build
+against DuckDB and saved as Parquet. In the browser, DuckDB-WASM runs the page
+queries, so dropdowns filter instantly with no server.
+
+**The catch:** in 2026 Evidence moved its product to a new CLI for its paid
+Studio. The open-source framework still works but may not get updates, so:
+- **every version is pinned**, including TypeScript 5.4.2, because
+  TypeScript 7 breaks the framework's peer dependencies (the first
+  `npm install` failed on exactly that);
+- pages stay plain SQL and Markdown, so a future move to another tool is a
+  port, not a rewrite (ADR-009).
+
+### 16.3 Problems hit, and what they teach
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| "database file version 999, can read 64–67" | Evidence bundles an older DuckDB than the pipeline (2.x) | the read copy is written with `storage_version 'v1.2.0'`: a serving artefact should target its readers |
+| `/home/kamil/.../vbdata_read.duckdb` not found inside `sources/vbdata/…` | Evidence joins even absolute paths onto the source folder | pass the read copy *relative* to the source folder via `EVIDENCE_SOURCE__vbdata__filename` |
+| Sets shown as `33.0:6.0` | Evidence's DuckDB read the counts as doubles | `cast(... as integer)` in the page query |
+| Kick-off `14:00` for a 15:00 match | timestamps are UTC, the browser can't convert without ICU | `kickoff_local` computed in dbt with `timezone('Europe/Warsaw', …)` |
+| Away results read `W 3:0 … 14:25, 23:25` | set scores were from the home side | `set_scores_away_view` in the mart, chosen per team |
+| Strict build fails on `/players` with a bare HTTP 500 | (a) a table column that doesn't exist (`attack_kill_pct`); (b) empty tables for players who never played | bisect the page; drop the column; declare `emptySet=pass` where empty is legitimate |
+| Player pages 404 on the static site | templated pages are prerendered only if something links to them; the table links only its first 25 rows | a **player directory** page linking all players |
+
+The general lesson: **dev mode is forgiving, strict builds aren't.** The dev
+server showed an empty column without complaint, and only `build:strict`
+revealed the typo. That's why the pipeline builds strictly.
+
+### 16.4 Wire it into the pipeline
+
+```text
+gold/* ─► serving/duckdb_read_copy ─► serving/dashboards ─► nginx :3001
+             (v1.2 format)              npm run sources + build:strict
+```
+
+`serving/dashboards` is a Dagster asset with the same automation as dbt, so a
+nightly crawl ends with fresh dashboards and no manual step. It runs `npm`
+in the platform image (Node is copied from the official Node image), and a
+failed build alerts like any other run. nginx serves the static `build/`
+folder exactly as S3/CloudFront will. For editing, the `dev` compose profile
+runs Evidence's live-reload server on :3002.
+
+---
+
 ## Key decisions and trade-offs
 
 | Decision | Why | Trade-off |
@@ -970,6 +1057,7 @@ time, and who hears about a failure. Model those, and the code is small.
 | Season partitions + declarative automation (ADR-008) | Backfill = select partitions; each layer updates when its inputs do | No-op and missing cases need explicit conditions |
 | dbt as assets via dagster-dbt (ADR-008) | One lineage graph; dbt tests are asset checks; one `dbt build` process | Asset keys follow dbt schemas, which can surprise at first |
 | One-slot pools: `duckdb`, `plusliga_http` (ADR-008) | One DuckDB writer; polite crawling across runs | Steps wait in queue locally |
+| Evidence for BI, built by Dagster (ADR-009) | BI as code in git; static site; always current; strict build catches broken pages | Vendor moved on, so versions are pinned; ~2 min builds |
 | Checks over time + alerts (ADR-008) | Catch silent drops that dbt tests can't see; alerts reach a human | Thresholds need tuning as data grows |
 | Strict parsers | Site changes fail loudly | A redesign stops ingestion until fixed (intended) |
 

@@ -1,8 +1,14 @@
-# VBdata.io platform image: Dagster + the vbdata package + dbt, all from uv.lock.
+# VBdata.io platform image: Dagster + the vbdata package + dbt (from uv.lock),
+# plus Node.js to build the Evidence dashboards.
 # One image runs the webserver and the daemon (which also executes the runs).
 FROM python:3.12-slim-bookworm
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /uvx /bin/
+# Node.js for building the Evidence dashboards (asset serving/dashboards).
+COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:22-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -11,7 +17,8 @@ ENV UV_COMPILE_BYTECODE=1 \
     DAGSTER_HOME=/opt/dagster/home \
     HOME=/opt/dagster/home \
     VBDATA_DATA_DIR=/opt/vbdata/data \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    npm_config_cache=/opt/dagster/home/storage/npm-cache
 
 WORKDIR /opt/vbdata
 

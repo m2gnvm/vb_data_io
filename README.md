@@ -121,6 +121,28 @@ What you see in the UI (*Assets → Lineage*):
 - Stop with `docker compose down`. Data stays in `./data`; run history stays
   in the `dagster-db` volume (`down -v` deletes it).
 
+## Dashboards (BI)
+
+Evidence dashboards (BI as code: Markdown + SQL in `dashboards/pages/`) at
+**http://localhost:3001**, rebuilt by Dagster after every Gold update:
+
+| Page | What's on it |
+|---|---|
+| Home | season KPIs, standings, table race (points and position by round), latest results, upcoming fixtures |
+| Teams | attack vs. opponents' attack, aces / blocks / reception per set, all team stats |
+| Team page | position by round, team vs league average, matches, players, next matches |
+| Players | leaderboards (points, aces, blocks, attack efficiency, reception) by position, all players |
+| Player page | seasons, match-by-match points and stats |
+| Matches | results with set scores and MVP, fixtures, attendance |
+
+- **Edit pages with live reload:** `docker compose --profile dev up -d dashboards-dev`,
+  then open http://localhost:3002. Saved changes appear immediately.
+- **Rebuild now:** materialize `serving/dashboards` in Dagster. The build is
+  strict: a broken query fails the run and sends an alert.
+- Business logic lives in dbt marts (`mart_team_season_stats`,
+  `mart_standings_by_round`, `mart_fixtures`, `mart_match_results`); page SQL
+  only selects and filters. Details: ADR-009.
+
 ## Development commands
 
 ```bash
@@ -148,7 +170,9 @@ src/vbdata/          Python package
   pipelines.py       dbt runner and environment
   cli.py             `vbdata` command
 transformations/dbt_vbdata/   dbt project: models/{bronze,silver,gold}, seeds, snapshots, tests
+dashboards/          Evidence BI site: pages/ (Markdown + SQL), sources/ (queries on Gold)
 deploy/dagster/      Dagster instance and workspace config for Docker
+deploy/nginx/        nginx config serving the dashboards
 Dockerfile, docker-compose.yml   local Dagster (Postgres + webserver + daemon)
 scripts/             demos
 tests/integration/   offline end-to-end pipeline test (fake site -> Gold)

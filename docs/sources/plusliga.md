@@ -111,6 +111,13 @@ zostanie potwierdzona w oficjalnym planie transmisji*. On 2026-12-09, 96 of the
 `start_time` only when it is known (`plusliga.v2`). Found by the first
 scheduled orchestrated run against a season in progress (M3).
 
+**Golden sets:** in some playoff series a golden set decided the tie. Player
+season pages count it in that match's numbers (players credited with 6 sets
+in a 5-set match), but the match page has no row for it. Three such matches
+in 2022/23–2023/24 (e.g. 1102700) cannot be point-reconciled. The test
+`assert_player_sets_within_match` reports them as a warning, and
+`assert_player_points_reconcile` skips them.
+
 ### Match page (HTML tables) — verified on match `1104866`
 | Field | Example |
 |---|---|
