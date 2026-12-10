@@ -1,4 +1,4 @@
-"""Pipeline steps that connect layers, free of CLI concerns so Airflow tasks
+"""Pipeline steps that connect layers, free of CLI concerns so Dagster assets
 (M3) can call the same functions.
 
     ingest (crawler)  ->  Bronze HTML snapshots
@@ -20,6 +20,9 @@ DBT_PROJECT_DIR = Path(__file__).resolve().parents[2] / "transformations" / "dbt
 def dbt_environment(lakehouse_dir: Path, gold_path: Path) -> dict[str, str]:
     """Environment variables read by transformations/dbt_vbdata/profiles.yml."""
     props = catalog_properties(lakehouse_dir)
+    # The dbt iceberg plugin opens the SQLite catalog on every run, even for
+    # seeds, so its folder must exist before the first Bronze load.
+    lakehouse_dir.mkdir(parents=True, exist_ok=True)
     gold_path.parent.mkdir(parents=True, exist_ok=True)
     return {
         "VBDATA_ICEBERG_URI": props["uri"],

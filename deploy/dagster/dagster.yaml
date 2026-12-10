@@ -1,0 +1,26 @@
+# Dagster instance for docker compose (copied to $DAGSTER_HOME in the image).
+
+storage:
+  postgres:
+    postgres_db:
+      hostname: { env: DAGSTER_PG_HOST }
+      username: { env: DAGSTER_PG_USER }
+      password: { env: DAGSTER_PG_PASSWORD }
+      db_name: { env: DAGSTER_PG_DB }
+      port: 5432
+
+concurrency:
+  # Runs wait in a queue; the daemon starts at most 3 at a time.
+  runs:
+    max_concurrent_runs: 3
+  # Pools: one step at a time per pool, across all runs.
+  #   duckdb         dbt build and quality checks (DuckDB has one writer)
+  #   plusliga_http  crawls (at most 1 request/s to the source)
+  pools:
+    default_limit: 1
+
+run_monitoring:
+  enabled: true
+
+telemetry:
+  enabled: false

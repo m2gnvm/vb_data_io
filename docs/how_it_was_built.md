@@ -1,15 +1,16 @@
-# How VBdata.io was built (M0–M2), step by step
+# How VBdata.io was built (M0–M3), step by step
 
 This guide explains the platform as if you built it yourself from an empty
 folder. Each step covers **what** you do, **why** you do it, **how** it
 works, and **what you learn** that changes the next step. Read it in order:
 each step builds on the previous one.
 
-> Where the platform stands after M2: PlusLiga 2024/25 is collected from the
-> league website and stored raw (Bronze files). Python parses the pages into
-> Bronze Iceberg tables. dbt then builds everything else, canonical Silver
-> entities and a Gold star schema with SCD2 history, using ELT. Questions
-> are answered in milliseconds. 85 Python tests and 95 dbt tests run in CI.
+> Where the platform stands after M3: PlusLiga is collected from the league
+> website and stored raw (Bronze files). Python parses the pages into Bronze
+> Iceberg tables. dbt then builds everything else, canonical Silver entities
+> and a Gold star schema with SCD2 history, using ELT. Dagster keeps it all up
+> to date as software-defined assets, with a nightly crawl, quality checks and alerts.
+> 124 Python tests (including Dagster definition tests) and 95 dbt tests run in CI.
 
 ```text
             Python (extract + load)                        dbt (transform)
@@ -36,8 +37,9 @@ tauronliga.pl ─► Bronze HTML ─► Bronze Iceberg tables ─► bronze ─�
 13. [Step 12: Build Gold (star schema, SCD2, marts)](#step-12-build-gold-star-schema-scd2-marts)
 14. [Step 13: Test the whole pipeline](#step-13-test-the-whole-pipeline)
 15. [Step 14: Run it end to end](#step-14-run-it-end-to-end)
-16. [Key decisions and trade-offs](#key-decisions-and-trade-offs)
-17. [Known limitations](#known-limitations)
+16. [Step 15: Orchestrate with Dagster (M3)](#step-15-orchestrate-with-dagster-m3)
+17. [Key decisions and trade-offs](#key-decisions-and-trade-offs)
+18. [Known limitations](#known-limitations)
 18. [Exercises: rebuild it yourself](#exercises-rebuild-it-yourself)
 
 ---
@@ -740,7 +742,7 @@ misplaced refresh-window expectation.
 
 ```bash
 uv sync                                         # install
-uv run pytest                                   # 85 tests, offline
+uv run pytest                                   # 124 tests, offline
 uv run vbdata ingest plusliga --season 2024     # Extract (~9 min first time, then 1 request)
 uv run vbdata load plusliga                     # Load Bronze tables (~1 min first time, then ~2 s)
 uv run vbdata dbt build                         # Transform: 139 nodes (models, seeds, snapshot, tests)
@@ -765,6 +767,190 @@ Look inside each layer:
 - Silver and Gold: schemas `silver` and `gold` in `data/gold/vbdata.duckdb`.
 - Lineage graph: `uv run vbdata dbt docs generate`, then `uv run vbdata dbt docs serve`.
 
+## Step 15: Orchestrate with Dagster (M3)
+
+**What:** keep every layer up to date on its own, with retries, backfills,
+visible failures, data checks and alerts, without anyone typing commands.
+
+### 15.1 Airflow first, then Dagster: tasks vs assets
+
+M3 was first built with Airflow 3 + Astronomer Cosmos: three DAGs linked by
+Airflow assets, about 110 tasks per run, four containers and about 4 GB RAM.
+It worked, but everything about this pipeline is *data*: pages, Bronze tables,
+dbt models. Airflow thinks in **tasks** ("run this function") and needed
+assets bolted on. Dagster thinks in **assets** ("this table should exist and
+be fresh"), which is the same picture as the medallion diagram. It also runs
+in three containers and about 2 GB. ADR-008 records the switch.
+
+Concept map, if you know Airflow:
+
+| Airflow | Dagster |
+|---|---|
+| DAG of tasks | graph of **assets** (tables, files) |
+| task that writes a table | `@asset` / `@multi_asset` that *is* the table |
+| asset outlet → DAG `schedule=[asset]` | **automation condition** on the downstream asset |
+| `.expand()` per season | **partitions** (one per season) |
+| backfill by date range | backfill = select partitions in the UI |
+| pool | pool (instance config) |
+| `on_failure_callback` | **run-failure sensor** |
+| check task | **asset check** (shown on the asset) |
+| Cosmos | `dagster-dbt` |
+
+### 15.2 The assets
+
+```text
+bronze/plusliga_pages ─► bronze/plusliga_* ─► bronze/brz_* ─► silver/* ─► gold/* ─► checks
+ partition per season     8 Iceberg tables     dbt views       dbt         dbt + snapshot
+```
+
+- **`bronze/plusliga_pages`** (`ingest.py`) is partitioned by season
+  (`StaticPartitionsDefinition`, 2000–2026). Materializing partition `2024`
+  crawls 2024/25. A backfill of a whole past season means selecting its
+  partition in the UI.
+- **`bronze/plusliga_*`** is one `@multi_asset` that produces 8 assets, one per
+  Iceberg table, because one load writes all of them. Its outputs are
+  **skippable**: when nothing new was loaded it yields nothing, so nothing
+  downstream sees an update.
+- **dbt** (`transform.py`): `@dbt_assets` turns every seed, model and snapshot
+  into an asset and every dbt test into an **asset check**. A translator maps
+  the dbt source `bronze_lake.plusliga_matches` to the Python asset
+  `bronze/plusliga_matches`, so the lineage graph runs unbroken from HTML
+  pages to marts. Running it is one `dbt build` for the selected nodes: a
+  single process, about 1 minute for everything.
+
+### 15.3 When things run: schedule + declarative automation
+
+Only one thing has a clock: `plusliga_nightly` (05:00 Warsaw) requests the
+partition of the current season (the rule lives in `seasons.py`, with unit
+tests) and skips in summer. Everything else **declares when it should be
+updated**, and a sensor (`vbdata_automation`) evaluates those rules every 30 s:
+
+```python
+# Bronze tables: update when any season's pages were updated.
+eager().without(~any_deps_missing())  # don't wait for all 27 seasons to exist
+
+# dbt assets: update when upstream updated, or build if missing.
+eager() | (missing() & ~any_deps_missing() & ~in_progress() & ~execution_failed())
+```
+
+Two lessons from getting these right:
+- `eager()` alone never builds the **seeds**. They have no upstream, so
+  nothing ever "updates" them, and Silver waits for them forever. Hence
+  *build if missing*.
+- `~execution_failed()` prevents a broken model from being retried every 30 s.
+  Fix it, then re-materialize from the UI.
+
+Automation reacts to *events*, so a missed event is never replayed. The
+first live run showed this. The crawl and load of 2026/27 worked, but dbt
+failed because DBeaver held a write lock on the DuckDB file. The next load found
+"nothing new" and Silver stayed behind. The fix is the classic pattern
+**event-driven + periodic reconcile**:
+- dbt retries 3 times (1, 2, 4 min) for transient locks;
+- `transform_nightly` (06:00) runs every dbt asset daily, and incremental
+  Silver (`_loaded_at` > last run) makes that cheap and complete.
+
+And so that people never block the pipeline at all, Dagster publishes a
+**read copy** (`serving/duckdb_read_copy` → `data/gold/vbdata_read.duckdb`)
+after each Gold update. DuckDB allows one writer *or* several readers, so
+even a read-only DBeaver connection to the main file blocks dbt. Readers use
+the copy, and only the pipeline uses `vbdata.duckdb`.
+
+### 15.4 Shared resources: pools
+
+DuckDB allows one writer at a time, and the source should see one crawler at a
+time. Both are **pools** with one slot (`concurrency.pools.default_limit: 1`
+in `dagster.yaml`):
+- `duckdb`: the dbt asset and the quality checks;
+- `plusliga_http`: the crawl. A backfill of five seasons queues five runs,
+  and they crawl one after another.
+
+### 15.5 Checks over time, next to the dbt tests
+
+dbt tests check rules within one build. `vbdata.quality` adds checks that
+compare builds over time, declared as asset checks on the Gold assets
+(`checks.py`):
+
+| Check | Fails when | Why |
+|---|---|---|
+| freshness | in season, the newest match of the current season is > 14 days old | the source or the crawler silently stopped |
+| row_count | a core table shrinks by > 5 % vs the last run | a parser broke or the site returned partial pages |
+| null_rate_* | a key column has more NULLs than allowed | joins started failing (e.g. team resolution) |
+
+Each result is appended to `ops.check_results`, and the row-count check
+compares with that history. In the UI, `gold/fct_match` shows its dbt tests
+(`unique_fct_match_match_id`, …) and these checks side by side. `warn`
+shows yellow, `fail` shows red. The multi-check is subsettable:
+materializing just `gold/fct_match` runs just its checks.
+
+### 15.6 Failures that reach a human
+
+Two kinds of failure, two signals:
+- **The code failed** (crawl error, dbt error): the run fails, and
+  `alert_on_run_failure`, a run-failure sensor, sends an alert with a link
+  to the run.
+- **The data is wrong** (a check fails): the run succeeds, the check turns
+  red on the asset, and the check sends the alert itself.
+
+Both go through `vbdata.orchestration.alerts`: a structured log, a line in
+`data/ops/alerts.jsonl`, and a Slack-compatible webhook if
+`VBDATA_ALERT_WEBHOOK_URL` is set. To try it, add a fake bigger previous row
+count to `ops.check_results` and re-materialize `gold/fct_match`.
+
+### 15.7 Run and test it
+
+- `DAGSTER_HOME=$PWD/data/dagster uv run dagster dev` starts the UI and daemon
+  locally (SQLite history, `deploy/dagster/dagster.dev.yaml`).
+- `docker compose up -d --build` starts Postgres, the webserver and the daemon,
+  built from the same `uv.lock` as CI. The code and dbt project are mounted,
+  so code changes only need *Reload* in the UI.
+- `./data` is mounted at the **same absolute path** as on the host. The
+  Iceberg SQL catalog stores absolute file paths, so a lakehouse written by the
+  CLI at `/home/you/vbdata/data` is unreadable at `/opt/vbdata/data`. In S3
+  (M4) every engine sees the same `s3://` path and this problem goes away.
+- On a new Dagster instance with an existing lakehouse, nothing needs a manual
+  trigger. The Bronze multi-asset runs because its assets are missing, finds
+  no new snapshots, *registers* the existing tables, and dbt builds from there.
+- `tests/orchestration/test_definitions.py` checks:
+  - the code location loads;
+  - dbt sources are the Python Bronze assets, and the layers connect;
+  - every custom check sits on its asset, and the pools are set;
+  - the schedule picks the right season and skips summer.
+
+Three fresh-install bugs were found only by starting from scratch in Docker:
+- the dbt Iceberg plugin opens the catalog on every run, even for seeds, so
+  `lakehouse/` must exist before the first load;
+- dbt's default indirect selection ran a `relationships` test of a model that
+  wasn't built yet, so the build uses `--indirect-selection cautious`;
+- absolute paths in the Iceberg catalog (above).
+
+### 15.8 What the first real run found
+
+The first orchestrated run ran the nightly path against the **current**
+season (2026/27) for the first time. Every earlier run had used the finished
+2024/25 season. The crawl failed on the schedule page:
+`schedule entry 1104896: missing date`. Future matches show `26.12.2026`
+without an hour until the TV schedule confirms it, and the strict parser only
+knew `26.12.2026, 17:30`.
+
+This is the system working as designed: the strict parser failed loudly and
+nothing half-parsed reached Bronze tables. The step retried, then the run went
+red and sent an alert. The fix:
+- `ScheduleEntry` keeps `match_date` always and `start_time` only when known.
+  The crawler uses `earliest_start` (midnight of the match day when the hour
+  is unknown) to decide what has started.
+- `SCHEMA_VERSION` → `plusliga.v2`, because the parsed output changed.
+- The Bronze `schedule` table gains a `match_date` column through **Iceberg
+  schema evolution**: `append_rows` calls `update_schema().union_by_name(...)`
+  when a spec has new columns. It's a metadata-only change, and older rows read
+  the column as NULL. dbt uses `coalesce(match_date, local_date(start_time))`.
+
+Lesson: test fixtures from a finished season can't show you what an
+in-progress season looks like. Nightly runs against live data are part of testing.
+
+**What you learn:** orchestration is mostly about **data dependencies and
+shared resources**: what has to exist before what, what may run at the same
+time, and who hears about a failure. Model those, and the code is small.
+
 ---
 
 ## Key decisions and trade-offs
@@ -780,7 +966,11 @@ Look inside each layer:
 | Deterministic IDs + override seed (ADR-006) | Reproducible without state; merges reviewed in git | IDs are not human-readable |
 | SCD2: valid time (team names) + transaction time (snapshot) | Facts show names as they were; attribute changes are audited | Two kinds of history to explain |
 | DuckDB instead of Spark | Data is megabytes; single-node is faster and free | Spark is learned later as an experiment |
-| Airflow for orchestration (ADR-003) | Already known, most requested in job ads | Heavier than Dagster (needs a ~4 GB VM) |
+| Dagster instead of Airflow (ADR-008, supersedes ADR-003) | Asset-centric like the data; half the resources; partitions and dbt-as-assets | Less common in job ads; automation conditions take learning |
+| Season partitions + declarative automation (ADR-008) | Backfill = select partitions; each layer updates when its inputs do | No-op and missing cases need explicit conditions |
+| dbt as assets via dagster-dbt (ADR-008) | One lineage graph; dbt tests are asset checks; one `dbt build` process | Asset keys follow dbt schemas, which can surprise at first |
+| One-slot pools: `duckdb`, `plusliga_http` (ADR-008) | One DuckDB writer; polite crawling across runs | Steps wait in queue locally |
+| Checks over time + alerts (ADR-008) | Catch silent drops that dbt tests can't see; alerts reach a human | Thresholds need tuning as data grows |
 | Strict parsers | Site changes fail loudly | A redesign stops ingestion until fixed (intended) |
 
 ---
@@ -788,6 +978,7 @@ Look inside each layer:
 ## Known limitations
 
 - Only one season (2024/25) has been ingested so far, so team form doesn't carry across seasons yet.
+- Locally, DuckDB steps run one at a time (pool); the Dagster UI has no login (local only).
 - Bronze stores uncompressed HTML (~250 MB per season); gzip would cut it ~10×.
 - A match removed from the source is not deleted from Silver.
 - Incremental Silver models only reprocess pages loaded since the last run, so
@@ -821,4 +1012,9 @@ Do these without looking at the code first, then compare.
 9. **SCD2:** add a second season where one team has a new sponsor name and
    check that `dim_team_history` gets two versions and `fct_match` uses the right `team_sk`.
 
-When you can do all nine, you can explain every layer of this platform in an interview.
+10. **Orchestration:** without looking at `src/vbdata/orchestration/`, sketch
+    the asset graph and the automation condition of each layer. Then make the
+    `row_count` check on `gold/fct_match` fail on purpose and find the alert in
+    `data/ops/alerts.jsonl`.
+
+When you can do all ten, you can explain every layer of this platform in an interview.

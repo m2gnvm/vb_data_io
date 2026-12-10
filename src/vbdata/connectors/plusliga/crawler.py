@@ -124,7 +124,7 @@ class PlusLigaCrawler:
             raise RuntimeError("schedule page could not be ingested; aborting season")
 
         now = self.now()
-        started = [e for e in schedule.entries if e.start_time <= now]
+        started = [e for e in schedule.entries if e.earliest_start <= now]
         manifest.count("matches_in_schedule", len(schedule.entries))
         manifest.count("matches_not_started", len(schedule.entries) - len(started))
 
@@ -136,12 +136,12 @@ class PlusLigaCrawler:
                 record_id=record_id,
                 url=urls.match_url(entry.match_id),
                 parse=partial(parse_match, match_id=entry.match_id),
-                needs_fetch=self._needs_fetch("match", record_id, entry.start_time),
+                needs_fetch=self._needs_fetch("match", record_id, entry.earliest_start),
             )
 
         if not started:
             return
-        season_cutoff = max(e.start_time for e in started)
+        season_cutoff = max(e.earliest_start for e in started)
 
         team_ids = sorted({tid for e in schedule.entries for tid in e.team_ids})
         player_ids: set[int] = set()

@@ -3,7 +3,7 @@ name = "vbdata"
 version = "0.1.0"
 description = "VBdata.io - volleyball data intelligence platform. Turn every rally into intelligence."
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.15"
 dependencies = [
     "beautifulsoup4>=4.15.0",
     "dbt-core>=1.12.8",
@@ -21,7 +21,17 @@ dependencies = [
 [project.scripts]
 vbdata = "vbdata.cli:app"
 
+[tool.uv]
+# `uv sync` installs Dagster too, so definition tests run locally and in CI.
+default-groups = ["dev", "orchestration"]
+
 [dependency-groups]
+orchestration = [
+    "dagster>=1.13.32",
+    "dagster-dbt>=0.29.32",
+    "dagster-webserver>=1.13.32",
+    "dagster-postgres>=0.29.32",
+]
 dev = [
     "mypy>=1.10",
     "pre-commit>=3.7",
@@ -33,6 +43,11 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.dagster]
+# `uv run dagster dev` loads this code location.
+module_name = "vbdata.orchestration.definitions"
+code_location_name = "vbdata"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vbdata"]

@@ -6,16 +6,16 @@ VBdata.io is a volleyball data platform for Polish and international
 competitions. It collects match, team and player data, standardizes it into
 one canonical model, and builds analytics, match predictions and an AI
 assistant on top. It is built as an open lakehouse (S3 + Apache Iceberg,
-DuckDB, dbt, Airflow) designed to run for ~$5–30/month.
+DuckDB, dbt, Dagster) designed to run for ~$5–30/month.
 
-> **Status:** M2 — local lakehouse (ELT). PlusLiga 2024/25 flows Bronze (HTML + Iceberg tables) → Silver → Gold (dbt + DuckDB).
+> **Status:** M3 — orchestration. Dagster crawls PlusLiga nightly and keeps Bronze (HTML + Iceberg tables) → Silver → Gold (dbt + DuckDB) up to date as software-defined assets, with quality checks and alerts.
 
 ## Documentation
 
 | Document | What's in it |
 |---|---|
 | [Technical blueprint](docs/vbdata_technical_blueprint.md) | Product vision, data model, original plan |
-| [How it was built](docs/how_it_was_built.md) | Step-by-step walkthrough of M0–M2: source research, data modeling, every layer |
+| [How it was built](docs/how_it_was_built.md) | Step-by-step walkthrough of M0–M3: source research, data modeling, every layer, orchestration |
 | [Tech stack](docs/tech_stack.md) | Target stack, what each tool is used for, cost guardrails |
 | [Milestones](docs/milestones.md) | What to build in M0–M9 and when each is done |
 | [PlusLiga source](docs/sources/plusliga.md) | URLs, available data, terms of use |
@@ -78,6 +78,49 @@ Notes:
 - Canonical IDs (`tm_…`, `pl_…`) are minted in SQL; manual merges go in the
   `id_overrides` seed (ADR-006).
 
+## Run it with Dagster
+
+**Without Docker** (fastest for development; SQLite run history in `data/dagster`):
+
+```bash
+mkdir -p data/dagster && cp deploy/dagster/dagster.dev.yaml data/dagster/dagster.yaml
+DAGSTER_HOME=$PWD/data/dagster uv run dagster dev     # UI: http://localhost:3000
+```
+
+**With Docker** (Postgres, webserver, daemon):
+
+```bash
+cp .env.example .env              # optional: DAGSTER_UID=$(id -u), alert webhook
+docker compose up -d --build      # UI: http://localhost:3000
+```
+
+What you see in the UI (*Assets → Lineage*):
+
+| Assets | Built by | Runs |
+|---|---|---|
+| `bronze/plusliga_pages` (partitioned by season) | crawler | `plusliga_nightly` schedule, 05:00 Warsaw Sept–May (**off by default**: turn it on under *Automation*) |
+| `bronze/plusliga_*` (8 Iceberg tables) | loader | automatically when pages change |
+| `seeds/*`, `bronze/brz_*`, `silver/*`, `snapshots/*`, `gold/*` | dbt (one asset per model) | automatically when upstream changes, or when missing |
+
+- **Crawl / backfill seasons:** select `bronze/plusliga_pages` → *Materialize*
+  → pick partitions (e.g. `2023`, `2024`). Everything downstream follows.
+- **Checks:** every dbt test and the freshness / row-count / null-rate checks
+  appear on the asset they check. History: `select * from ops.check_results`.
+- **Failures:** failed runs and failed checks are written to
+  `data/ops/alerts.jsonl` (and posted to `VBDATA_ALERT_WEBHOOK_URL` if set).
+- **Querying (DBeaver, notebooks): use `data/gold/vbdata_read.duckdb`.**
+  DuckDB allows one writer *or* several readers, never both, so any open
+  connection to `vbdata.duckdb`, even read-only, blocks dbt. Dagster publishes
+  the read copy after every Gold update (asset `serving/duckdb_read_copy`).
+  Reconnect in DBeaver to see new data. If a run is blocked anyway, dbt retries
+  3 times (1, 2, 4 min), and `transform_nightly` (06:00, on by default) catches up.
+- **Existing data:** on first start, Dagster registers your existing Bronze
+  tables and builds dbt automatically. Containers see `./data` at the same
+  absolute path as your host (the Iceberg catalog stores absolute paths), so
+  the CLI, `dagster dev` and Docker share one lakehouse.
+- Stop with `docker compose down`. Data stays in `./data`; run history stays
+  in the `dagster-db` volume (`down -v` deletes it).
+
 ## Development commands
 
 ```bash
@@ -100,19 +143,23 @@ src/vbdata/          Python package
                      Bronze table loader)
   lakehouse/         Iceberg catalog, table specs, append-only writer
   identity.py        canonical ID function (reference for the dbt macro)
+  orchestration/     Dagster: assets, dbt assets, checks, schedule, sensors
+  quality.py         data quality checks (freshness, row counts, null rates)
   pipelines.py       dbt runner and environment
   cli.py             `vbdata` command
 transformations/dbt_vbdata/   dbt project: models/{bronze,silver,gold}, seeds, snapshots, tests
+deploy/dagster/      Dagster instance and workspace config for Docker
+Dockerfile, docker-compose.yml   local Dagster (Postgres + webserver + daemon)
 scripts/             demos
 tests/integration/   offline end-to-end pipeline test (fake site -> Gold)
 tests/unit/          fast tests, no network
+tests/orchestration/ Dagster definition tests
 docs/                blueprint, stack, milestones, sources, metrics, ADRs
 data/                local lake (gitignored, created by pipelines)
 .github/workflows/   CI
 ```
 
-Folders for connectors, Airflow DAGs, dbt, API and infrastructure are added
-in the milestone that needs them.
+Folders for the API and infrastructure are added in the milestone that needs them.
 
 ## Data and licensing
 

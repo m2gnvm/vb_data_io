@@ -17,7 +17,10 @@ from typing import Any
 
 import pyarrow as pa
 import pyarrow.compute as pc
+import structlog
 from pyiceberg.catalog import Catalog
+
+log = structlog.get_logger(__name__)
 
 LINEAGE_FIELDS = [
     pa.field("_snapshot_id", pa.string()),  # <entity>/<record_id>/<snapshot file stem>
@@ -81,6 +84,13 @@ def append_rows(catalog: Catalog, spec: TableSpec, rows: list[dict[str, Any]]) -
     if data.num_rows == 0:
         return AppendResult(spec.name, 0, 0)
     table = catalog.create_table_if_not_exists(spec.identifier, schema=spec.schema)
+    new_columns = set(spec.schema.names) - set(table.schema().column_names)
+    if new_columns:
+        # Schema evolution: add the new columns (metadata only, no rewrite).
+        # Rows written before the change read them as NULL.
+        with table.update_schema() as update:
+            update.union_by_name(spec.schema)
+        log.info("bronze_table_evolved", table=spec.name, added=sorted(new_columns))
     done = loaded_snapshot_ids(catalog, spec)
     if done:
         data = data.filter(pc.invert(pc.is_in(data["_snapshot_id"], value_set=pa.array(done))))

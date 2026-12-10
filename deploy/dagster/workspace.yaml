@@ -1,0 +1,4 @@
+load_from:
+  - python_module:
+      module_name: vbdata.orchestration.definitions
+      location_name: vbdata

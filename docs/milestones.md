@@ -12,7 +12,7 @@ the next milestone until the current one's *Definition of done* holds.
 | M0 | Foundation | Reproducible repo, source researched, contracts defined | uv, Ruff, pytest, pre-commit, Pydantic |
 | M1 | First connector | Real PlusLiga data in Bronze, idempotent | HTTPX, tenacity, structlog |
 | M2 | Local lakehouse | Bronze Iceberg tables + dbt Silver/Gold, queryable locally | PyIceberg, DuckDB, dbt (ELT, SCD2, snapshots) |
-| M3 | Orchestration | Whole pipeline runs as Airflow DAGs with checks | Airflow 3, Astronomer Cosmos |
+| M3 | Orchestration | Whole pipeline runs as Dagster assets with checks | Dagster, dagster-dbt |
 | M4 | AWS lakehouse | Same pipeline on S3 + Glue + Athena, via Terraform | S3, Glue Catalog, Athena, Terraform, OIDC |
 | M5 | Serving | Public dashboards and API | Evidence.dev, FastAPI, Lambda |
 | M6 | Data science | Reproducible match-outcome predictions | scikit-learn, XGBoost, MLflow |
@@ -115,30 +115,35 @@ using ELT: Python extracts and loads, dbt transforms (ADR-005).
 
 ---
 
-## M3 — Orchestration
+## M3 — Orchestration ✅
 
 **Goal:** the whole pipeline is one observable, schedulable graph.
 
-**Build:**
-- Airflow 3 DAGs using the TaskFlow API (`@task`):
-  - `ingest_plusliga` — dynamic task mapping, one task per season/round;
-    emits an **asset** (`bronze/plusliga`) on success.
-  - `build_silver` — scheduled on that asset (runs when new Bronze lands).
-  - `build_gold` — dbt models and tests as individual tasks via
-    **Astronomer Cosmos**.
-- Backfills by logical date / season (`airflow backfill` or the UI).
-- Schedule: nightly ingestion during the season.
-- **Check tasks:** freshness, row-count anomaly, null-rate on key columns
-  (SQL check operators or `@task` checks); failure callbacks send alerts.
-- Airflow Connections/Variables so the same DAGs target local files or S3.
-- DAG tests in pytest: DAGs import without errors, task dependencies as expected.
-- `docker-compose.yml`: api-server + scheduler + dag-processor + Postgres,
-  LocalExecutor (no Celery/Redis).
+**Built** (design in ADR-008, Dagster instead of Airflow):
+- **Software-defined assets** from raw pages to marts:
+  - `bronze/plusliga_pages`: partitioned by **season**. The nightly
+    schedule `plusliga_nightly` (05:00 Warsaw, Sept–May) crawls the current
+    season. A whole past season is a partition backfill in the UI.
+  - `bronze/plusliga_*`: 8 Bronze Iceberg tables (one multi-asset). They
+    update automatically when pages change, and skip when nothing is new.
+  - every dbt seed, model and snapshot as an asset (`dagster-dbt`), linked to
+    the Bronze tables through dbt sources and grouped by layer.
+- **Declarative automation** (`vbdata_automation` sensor): each asset
+  rebuilds when its upstream updates (`eager`) or when it is missing.
+- **Asset checks:** every dbt test, plus freshness, row-count drop and null
+  rates (`vbdata.quality`, stored in `ops.check_results`).
+- **Alerts:** a run-failure sensor and failed checks write to
+  `data/ops/alerts.jsonl` and an optional Slack webhook.
+- Pools: `duckdb` (one writer) and `plusliga_http` (one crawl at a time).
+- Definition tests in pytest: the code location loads, assets and sources
+  are wired, checks are attached, pools are set, the schedule picks the right season.
+- `docker-compose.yml`: Postgres + webserver + daemon. `uv run dagster dev`
+  runs it without Docker.
 
 **Definition of done:**
-- `docker compose up` → trigger the DAGs and build Bronze → Silver → Gold from an empty state.
-- A whole past season can be backfilled from the UI.
-- A failed check or task is clearly visible in the Airflow UI and triggers an alert.
+- ✅ `docker compose up` → crawl a season and build Bronze → Silver → Gold from an empty state.
+- ✅ A whole past season can be backfilled from the UI.
+- ✅ A failed check or run is clearly visible in the UI and triggers an alert.
 
 ---
 
@@ -151,11 +156,11 @@ cost under control.
 - **AWS Budgets alerts first** ($10 / $25).
 - Terraform (`infrastructure/terraform/`, `dev` env first): S3 lake bucket
   with prefixes and lifecycle rules, Glue databases, IAM roles (least
-  privilege), ECR repo, small VM for Airflow (~4 GB RAM, public subnet, no NAT),
+  privilege), ECR repo, small VM for Dagster (~2 GB RAM, public subnet, no NAT),
   CloudWatch log groups.
 - Switch Iceberg catalog to **Glue Data Catalog**; Bronze/Silver/Gold on S3.
 - dbt `athena` target for Gold (Iceberg tables); keep `duckdb` target for CI.
-- GitHub Actions with **OIDC**: build and push the Airflow image to ECR, deploy
+- GitHub Actions with **OIDC**: build and push the Dagster image to ECR, deploy
   to the VM.
 - Secrets in SSM Parameter Store / Secrets Manager.
 
@@ -181,7 +186,7 @@ cost under control.
   Pagination, response models, OpenAPI docs.
 - Deploy API on **Lambda** (Mangum) behind a function URL or API Gateway
   HTTP API; it queries a compact Gold export (DuckDB/Parquet on S3).
-- Airflow DAG that refreshes the Gold export and triggers a dashboard rebuild.
+- Dagster asset that refreshes the Gold export and triggers a dashboard rebuild.
 
 **Definition of done:**
 - Public dashboard URL and API URL in the README.
@@ -205,7 +210,7 @@ cost under control.
 - Metrics: log loss, Brier score, ROC AUC, calibration plot.
 - **MLflow** tracking (params, dataset version, metrics, artifacts in S3) and
   model registry.
-- Airflow DAG tasks: `training_dataset`, `match_outcome_model`,
+- Dagster assets: `training_dataset`, `match_outcome_model`,
   `upcoming_match_predictions`; predictions shown in dashboard and API.
 
 **Definition of done:**

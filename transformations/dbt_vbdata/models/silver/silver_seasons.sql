@@ -1,6 +1,7 @@
 -- One row per season, with its first and last scheduled match day.
 with schedule as (
-    select tour_id, {{ local_date('start_time') }} as match_date
+    -- match_date exists since plusliga.v2; older rows only have start_time.
+    select tour_id, coalesce(match_date, {{ local_date('start_time') }}) as match_date
     from {{ ref('brz_plusliga__schedule') }}
     where _is_latest
 )

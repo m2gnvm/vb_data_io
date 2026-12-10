@@ -56,6 +56,7 @@ SCHEDULE = _spec(
     ("tour_id", _i), ("match_id", _i64), ("phase_code", _s), ("phase_label", _s),
     ("start_time", _ts), ("team_a_id", _i64), ("team_b_id", _i64),
     ("team_a_name", _s), ("team_b_name", _s), ("team_a_sets", _i), ("team_b_sets", _i),
+    ("match_date", _d),  # added with plusliga.v2 (schema evolution, NULL in older rows)
 )  # fmt: skip
 MATCHES = _spec(
     "matches",

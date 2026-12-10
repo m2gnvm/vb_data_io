@@ -1,18 +1,19 @@
 """Source schemas: what PlusLiga pages contain, close to the source's own terms.
 
 These are *not* canonical models. They keep PLS's IDs, names and provider
-percentages. Mapping to ``vbdata.models`` happens in the normalizer.
+percentages. Mapping to canonical entities happens in dbt Silver (ADR-005).
 """
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, time
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 # Bump when a parser change alters the parsed output (affects fingerprints).
-SCHEMA_VERSION = "plusliga.v1"
+SCHEMA_VERSION = "plusliga.v2"  # v2: schedule entries may have no confirmed hour
 
 Count = Annotated[int, Field(ge=0)]
 
@@ -28,12 +29,21 @@ class ScheduleEntry(SourceModel):
     match_id: int
     phase_code: str  # CSS filter code, e.g. "RS" (regular season), "PO" (play-off)
     phase_label: str  # e.g. "Faza Zasadnicza"
-    start_time: AwareDatetime
+    match_date: date
+    # None until PLS confirms the hour (in the TV schedule, ~2 weeks ahead).
+    start_time: AwareDatetime | None
     team_ids: tuple[int, int]  # from data-team; order not guaranteed, use match page
     team_a_name: str
     team_b_name: str
     team_a_sets: int | None  # None when not played
     team_b_sets: int | None
+
+    @property
+    def earliest_start(self) -> datetime:
+        """Start time, or midnight (Warsaw) of the match day if the hour is unknown."""
+        if self.start_time is not None:
+            return self.start_time
+        return datetime.combine(self.match_date, time(0), tzinfo=ZoneInfo("Europe/Warsaw"))
 
 
 class SchedulePage(SourceModel):

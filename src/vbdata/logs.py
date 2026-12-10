@@ -14,7 +14,7 @@ import structlog
 
 
 def configure_logging(level: str = "INFO", json: bool = False) -> None:
-    """Configure structlog. JSON for machines (Airflow, CloudWatch), console for humans."""
+    """Configure structlog. JSON for machines (Dagster, CloudWatch), console for humans."""
     renderer: structlog.typing.Processor = (
         structlog.processors.JSONRenderer() if json else structlog.dev.ConsoleRenderer()
     )

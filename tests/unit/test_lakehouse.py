@@ -81,3 +81,24 @@ def test_lineage_timestamps_are_stored_in_utc(catalog: Catalog) -> None:
     append_rows(catalog, SPEC, data)
     stored = catalog.load_table(SPEC.identifier).scan().to_arrow()["_retrieved_at"][0].as_py()
     assert stored == datetime(2026, 12, 8, 0, 0, tzinfo=UTC)
+
+
+def test_new_column_evolves_the_schema(catalog: Catalog) -> None:
+    append_rows(catalog, SPEC, rows("snap-1", 10))
+    wider = TableSpec(BRONZE, SPEC.name, (*SPEC.fields, pa.field("note", pa.string())))
+    new_rows = [{**r, "note": "added later"} for r in rows("snap-2", 11)]
+    assert append_rows(catalog, wider, new_rows).appended == 1
+
+    table = catalog.load_table(SPEC.identifier)
+    assert "note" in table.schema().column_names
+    data = table.scan().to_arrow().sort_by("_snapshot_id")
+    assert data["note"].to_pylist() == [None, "added later"]  # old rows read NULL
+
+
+def test_dbt_environment_creates_folders_on_a_fresh_install(tmp_path: Path) -> None:
+    from vbdata.pipelines import dbt_environment
+
+    env = dbt_environment(tmp_path / "lakehouse", tmp_path / "gold" / "vbdata.duckdb")
+    assert (tmp_path / "lakehouse").is_dir()  # dbt can run (e.g. seeds) before any load
+    assert (tmp_path / "gold").is_dir()
+    assert env["VBDATA_GOLD_PATH"].endswith("vbdata.duckdb")

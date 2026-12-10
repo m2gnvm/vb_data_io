@@ -1,0 +1,13 @@
+# Dagster instance for `dagster dev` without Docker (SQLite in $DAGSTER_HOME).
+#   mkdir -p data/dagster && cp deploy/dagster/dagster.dev.yaml data/dagster/dagster.yaml
+#   DAGSTER_HOME=$PWD/data/dagster uv run dagster dev
+
+concurrency:
+  runs:
+    max_concurrent_runs: 3
+  # One step at a time per pool: duckdb (one writer), plusliga_http (polite crawling).
+  pools:
+    default_limit: 1
+
+telemetry:
+  enabled: false

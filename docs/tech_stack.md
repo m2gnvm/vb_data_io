@@ -37,7 +37,7 @@ External sources (PlusLiga, Tauron Liga, CEV, FIVB, CSV)
 │ BRONZE   s3://vbdata-lake/bronze/                          │
 │          raw JSON, immutable, + ingestion metadata         │
 └───────────────────────────────────────────────────────────┘
-        │  Airflow tasks (Python / Polars / DuckDB → PyIceberg)
+        │  Dagster assets (Python / Polars / DuckDB → PyIceberg)
         ▼
 ┌───────────────────────────────────────────────────────────┐
 │ SILVER   Iceberg tables, registered in Glue Data Catalog   │
@@ -54,7 +54,7 @@ External sources (PlusLiga, Tauron Liga, CEV, FIVB, CSV)
         ├──► FastAPI on Lambda ──► MCP server / AI assistant
         └──► ML features → XGBoost → MLflow
 
-Orchestration: Apache Airflow 3 (DAGs, asset-aware scheduling, Cosmos for dbt)
+Orchestration: Dagster (software-defined assets, declarative automation, dagster-dbt)
 Infra: Terraform · CI/CD: GitHub Actions + OIDC · Monitoring: CloudWatch + Budgets
 ```
 
@@ -114,9 +114,9 @@ with metric formulas (attack efficiency, positive reception %) defined once.
 
 | Tool | Use case |
 |---|---|
-| **Apache Airflow 3 (OSS)** | DAGs for ingestion → Silver → dbt → ML. Use the modern features: **TaskFlow API** (`@task`), **assets** (formerly datasets) so a DAG runs when its upstream data is updated, dynamic task mapping (one task per season/match), `catchup`/backfills by logical date, retries and SLAs/alerting callbacks. |
-| **Astronomer Cosmos** | Renders each dbt model and test as its own Airflow task, so you see dbt lineage, retries and failures per model in the Airflow UI. |
-| **Hosting** | One VM with Docker Compose: Airflow api-server + scheduler + dag-processor + Postgres, **LocalExecutor** (no Celery/Redis). Airflow needs ~4 GB RAM: a Hetzner 4 GB VPS (a few €/mo) or AWS t4g.medium (~$25/mo, stop it outside the season). Public subnet, no NAT Gateway. **Not MWAA** (managed Airflow starts at hundreds of $/mo). |
+| **Dagster (OSS)** | **Software-defined assets** from raw pages to marts. Season **partitions** (backfill = select partitions), **declarative automation** (an asset rebuilds when its upstream updates), **asset checks**, schedules, sensors for alerts, **pools** for shared resources. `dagster dev` runs locally without Docker. Chosen over Airflow (ADR-008): asset-centric and about half the resources. |
+| **dagster-dbt** | Every dbt model, seed and snapshot becomes a Dagster asset and every dbt test an asset check, linked to the Python Bronze assets through dbt sources: one lineage graph. |
+| **Hosting** | One VM with Docker Compose: Postgres + `dagster-webserver` + `dagster-daemon` (the daemon also executes runs). About 2 GB RAM: a Hetzner 2–4 GB VPS (a few €/mo) or AWS t4g.small (~$12/mo, stop it outside the season). Public subnet, no NAT Gateway. **Not Dagster+ / MWAA** (managed orchestration is paid). |
 
 ### 3.6 Data quality and contracts
 
@@ -124,7 +124,7 @@ with metric formulas (attack efficiency, positive reception %) defined once.
 |---|---|
 | **Pydantic** | Contract at ingestion: reject or quarantine malformed records. |
 | **dbt tests** | Uniqueness, referential integrity, accepted values (positions `OH/OPP/S/MB/L`), sets-won consistent with set scores. |
-| **Airflow check tasks** | `SQLColumnCheckOperator` / `SQLTableCheckOperator` or small `@task` checks after each load: freshness ("PlusLiga results not updated in 3 days during season"), row-count anomalies, null rates. Failures alert via callback (email/Slack). |
+| **Dagster asset checks** | Next to the dbt tests on each Gold asset: freshness ("no new PlusLiga match for 14 days during the season"), row-count drops, null rates (`vbdata.quality`, history in `ops.check_results`). Failed checks and failed runs alert to Slack. |
 
 ### 3.7 Serving: dashboards and API
 
@@ -142,7 +142,7 @@ with metric formulas (attack efficiency, positive reception %) defined once.
 | **scikit-learn, XGBoost** | Match outcome model `P(home_team_wins)`: logistic regression baseline → XGBoost → calibration. |
 | **dbt + Polars** | Point-in-time features (rolling form, efficiencies, rest days, head-to-head) computed only from data available before the match. |
 | **MLflow** | Experiment tracking and model registry; backend local/SQLite, artifacts in S3. |
-| **Airflow** | Training and batch prediction DAGs; weekly predictions for upcoming fixtures, triggered when the Gold features asset updates. |
+| **Dagster** | Training and batch prediction assets; weekly predictions for upcoming fixtures, rebuilt automatically when the Gold features update. |
 
 ### 3.9 AI
 
@@ -172,9 +172,9 @@ definition, season and source cited.
 | Tool | Use case |
 |---|---|
 | **Terraform** | All AWS resources: S3 buckets, Glue databases, IAM roles, Lambda, ECR, VM, CloudWatch alarms, Budgets. `dev` and `prod` environments. |
-| **Docker** | Airflow image (with project code + dbt) and API image. |
+| **Docker** | Platform image (Dagster + project code + dbt, from `uv.lock`) and API image. |
 | **Amazon ECR** | Image registry. |
-| **GitHub Actions + OIDC** | CI: ruff, mypy, pytest, sqlfluff, `dbt build` on DuckDB, AI eval. CD: build/push images, deploy Lambda, sync DAGs/image to the Airflow host. No long-lived AWS keys. |
+| **GitHub Actions + OIDC** | CI: ruff, mypy, pytest, sqlfluff, `dbt build` on DuckDB, AI eval. CD: build/push images, deploy Lambda, sync the image to the Dagster host. No long-lived AWS keys. |
 | **pre-commit** | Ruff, formatting and basic checks before each commit. |
 | **AWS Secrets Manager / SSM Parameter Store** | API keys (LLM, third-party data). Parameter Store standard tier is free. |
 | **CloudWatch** | Logs from Lambda/VM, alarms on failures. |
@@ -185,7 +185,7 @@ definition, season and source cited.
 
 ## 4. Cost guardrails
 
-**Expected monthly cost:** ~$5–30 (mostly the Airflow VM; S3, Glue
+**Expected monthly cost:** ~$5–30 (mostly the Dagster VM; S3, Glue
 Catalog, Athena, Lambda and CloudFront are cents or free tier at this scale).
 
 **Avoid — these quietly cost money:**
@@ -194,10 +194,10 @@ Catalog, Athena, Lambda and CloudFront are cents or free tier at this scale).
 |---|---|---|
 | NAT Gateway | ~$33/mo just to exist | Public subnet + security groups, VPC endpoints for S3 |
 | Application Load Balancer | ~$16+/mo | Lambda function URL / API Gateway HTTP API / CloudFront |
-| RDS | Always-on instance | Postgres in Docker on the Airflow VM; SQLite for MLflow |
+| RDS | Always-on instance | Postgres in Docker on the Dagster VM; SQLite for MLflow |
 | Always-on Fargate services | Billed per second, 24/7 | Lambda, or scheduled tasks |
-| Glue ETL jobs, EMR | Per-minute billing with minimums | DuckDB / Polars in Airflow tasks |
-| MWAA, Redshift, MSK, OpenSearch | Expensive managed services | Self-hosted Airflow, Athena/DuckDB, SQS/Redpanda, LanceDB |
+| Glue ETL jobs, EMR | Per-minute billing with minimums | DuckDB / Polars in Dagster assets |
+| MWAA, Dagster+, Redshift, MSK, OpenSearch | Expensive managed services | Self-hosted Dagster, Athena/DuckDB, SQS/Redpanda, LanceDB |
 | Databricks / Snowflake | Overkill and paid | Iceberg + DuckDB + Athena |
 
 ---
@@ -209,7 +209,7 @@ Catalog, Athena, Lambda and CloudFront are cents or free tier at this scale).
 | Lakehouse design | Medallion layers on S3 + Iceberg + Glue Catalog |
 | Ingestion | Idempotent, incremental connectors with contracts and lineage metadata |
 | Modelling | dbt with explicit grain, tests, docs, metrics |
-| Orchestration | Airflow 3 DAGs, asset-aware scheduling, backfills, dbt via Cosmos |
+| Orchestration | Dagster software-defined assets, declarative automation, partition backfills, dbt via dagster-dbt, asset checks |
 | Multi-engine | Same tables read by DuckDB, Athena and (experiment) Spark |
 | Serverless | Lambda API, Athena, SQS |
 | MLOps | Point-in-time features, time-based validation, MLflow |
@@ -222,12 +222,13 @@ Catalog, Athena, Lambda and CloudFront are cents or free tier at this scale).
 
 - ADR-001: Open lakehouse on S3 + Iceberg instead of a warehouse
 - ADR-002: Medallion architecture (Bronze / Silver / Gold)
-- ADR-003: Self-hosted Airflow (LocalExecutor) instead of MWAA
+- ADR-003: Self-hosted Airflow (LocalExecutor) instead of MWAA (superseded by ADR-008)
 - ADR-004: PlusLiga per-match player stats from player season pages
 - ADR-005: ELT: Python loads Bronze tables, dbt builds Silver and Gold; DuckDB local engine (written)
 - ADR-006: Canonical IDs and the source ID crosswalk (written)
-- ADR-007: Handling source corrections with snapshots and upserts (written)
-- ADR-008: Restricting LLM-generated SQL
-- ADR-009: Serverless serving (Lambda) instead of Fargate + ALB
-- ADR-010: Evidence.dev vs Streamlit for dashboards
-- ADR-011: Data licensing and what may be published (see `docs/sources/plusliga.md`)
+- ADR-007: Handling source corrections and history (written)
+- ADR-008: Dagster for orchestration: assets, dbt as assets, one DuckDB writer (written)
+- ADR-009: Restricting LLM-generated SQL
+- ADR-010: Serverless serving (Lambda) instead of Fargate + ALB
+- ADR-011: Evidence.dev vs Streamlit for dashboards
+- ADR-012: Data licensing and what may be published (see `docs/sources/plusliga.md`)

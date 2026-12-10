@@ -1,6 +1,6 @@
 # ADR-003: Self-hosted Apache Airflow (LocalExecutor) for orchestration
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-008 (2026-12-09): Dagster replaced Airflow before M3 was committed
 - **Date:** 2026-12-03
 
 ## Context
@@ -25,4 +25,5 @@ features: TaskFlow API, asset-aware scheduling, dynamic task mapping, and
 - Positive: leverages existing skills; Airflow is the most requested
   orchestrator in job ads; Cosmos gives per-model dbt visibility.
 - Negative: needs a ~4 GB VM (Hetzner VPS or t4g.medium).
-- Follow-ups: local Docker Compose in M3; VM via Terraform in M4.
+- Follow-ups: M3 was first built with Airflow 3.4 + Cosmos, then replaced by
+  Dagster (lighter, asset-centric); see ADR-008.

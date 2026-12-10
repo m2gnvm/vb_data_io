@@ -104,6 +104,13 @@ are kept in `src/vbdata/connectors/plusliga/urls.py`.
 Date and time, phase, both teams (with `teamId` links), set score
 ("3 : 0"), set-by-set points, links to the match page.
 
+Future matches show **only a date** (`26.12.2026`) until PLS confirms the hour
+in the TV schedule, about two weeks ahead. A tooltip says *Godzina meczu
+zostanie potwierdzona w oficjalnym planie transmisji*. On 2026-12-09, 96 of the
+182 entries of 2026/27 had no hour. The parser stores `match_date` always and
+`start_time` only when it is known (`plusliga.v2`). Found by the first
+scheduled orchestrated run against a season in progress (M3).
+
 ### Match page (HTML tables) — verified on match `1104866`
 | Field | Example |
 |---|---|

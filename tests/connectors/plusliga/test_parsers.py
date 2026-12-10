@@ -47,6 +47,26 @@ def test_schedule_unplayed_match_has_no_score() -> None:
     assert entry.entries[0].team_a_sets is None
 
 
+def test_schedule_future_match_without_confirmed_hour() -> None:
+    # PLS shows only a date until the TV schedule confirms the hour.
+    html = pages.schedule_page([pages.Game(1, ALPHA, BETA, when="26.12.2026", sets=None)])
+    entry = parse_schedule(html, 53).entries[0]
+    assert entry.match_date == date(2026, 12, 26)
+    assert entry.start_time is None
+    assert entry.earliest_start == datetime(2026, 12, 26, tzinfo=WARSAW)
+
+
+def test_schedule_entry_with_hour_has_both() -> None:
+    entry = parse_schedule(pages.schedule_page([pages.Game(1, ALPHA, BETA)]), 47).entries[0]
+    assert entry.match_date == date(2024, 9, 13)
+    assert entry.earliest_start == entry.start_time == datetime(2024, 9, 13, 20, 30, tzinfo=WARSAW)
+
+
+def test_schedule_entry_without_date_is_an_error() -> None:
+    with pytest.raises(ParseError, match="missing date"):
+        parse_schedule(pages.schedule_page([pages.Game(1, ALPHA, BETA, when="TBA")]), 47)
+
+
 def test_schedule_golden_set_score_is_ignored() -> None:
     html = pages.schedule_page([pages.Game(1, ALPHA, BETA, sets=(3, 2), golden=(15, 12))])
     entry = parse_schedule(html, 47).entries[0]

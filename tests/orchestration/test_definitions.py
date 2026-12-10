@@ -1,0 +1,139 @@
+"""Dagster definitions: they load, the asset graph is wired, the schedule behaves."""
+
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import dagster as dg
+import pytest
+
+from vbdata.connectors.plusliga.bronze_tables import ALL_TABLES
+from vbdata.orchestration.automation import plusliga_nightly
+from vbdata.orchestration.definitions import defs
+from vbdata.orchestration.ingest import PAGES, SEASONS
+from vbdata.quality import CHECK_TARGETS
+
+GRAPH = defs.resolve_asset_graph()
+WARSAW = ZoneInfo("Europe/Warsaw")
+
+
+def key(*path: str) -> dg.AssetKey:
+    return dg.AssetKey(list(path))
+
+
+def test_definitions_load() -> None:
+    dg.Definitions.validate_loadable(defs)
+
+
+def test_bronze_tables_follow_pages() -> None:
+    for spec in ALL_TABLES:
+        node = GRAPH.get(key("bronze", spec.name))
+        assert node.parent_keys == {PAGES}
+        assert node.automation_condition is not None
+
+
+def test_dbt_sources_are_the_python_bronze_tables() -> None:
+    # dbt source bronze_lake.plusliga_matches == Dagster asset bronze/plusliga_matches
+    view = GRAPH.get(key("bronze", "brz_plusliga__matches"))
+    assert view.parent_keys == {key("bronze", "plusliga_matches")}
+
+
+def test_layers_are_connected_end_to_end() -> None:
+    assert (
+        key("bronze", "brz_plusliga__matches")
+        in GRAPH.get(key("silver", "silver_matches")).parent_keys
+    )
+    assert key("silver", "silver_matches") in GRAPH.get(key("gold", "fct_match")).parent_keys
+    assert (
+        key("snapshots", "snap_players") in GRAPH.get(key("gold", "dim_player_history")).parent_keys
+    )
+
+
+def test_groups_by_layer() -> None:
+    assert GRAPH.get(PAGES).group_name == "bronze"
+    assert GRAPH.get(key("silver", "silver_matches")).group_name == "silver"
+    assert GRAPH.get(key("gold", "mart_standings")).group_name == "gold"
+    assert GRAPH.get(key("seeds", "position_map")).group_name == "seeds"
+
+
+def test_every_dbt_asset_is_automated() -> None:
+    dbt_keys = [
+        k
+        for k in GRAPH.get_all_asset_keys()
+        if k.path[0] in ("silver", "gold", "seeds", "snapshots")
+    ]
+    assert len(dbt_keys) > 30
+    assert all(GRAPH.get(k).automation_condition is not None for k in dbt_keys)
+
+
+def test_quality_checks_sit_next_to_dbt_tests() -> None:
+    checks = GRAPH.asset_check_keys
+    for table, name in CHECK_TARGETS:
+        assert dg.AssetCheckKey(key("gold", table), name) in checks
+    assert dg.AssetCheckKey(key("gold", "fct_match"), "unique_fct_match_match_id") in checks
+
+
+def test_pools() -> None:
+    assert GRAPH.assets_def_for_key(PAGES).op.pool == "plusliga_http"
+    assert GRAPH.assets_def_for_key(key("silver", "silver_matches")).op.pool == "duckdb"
+
+
+def test_seasons_are_partitions() -> None:
+    assert {"2000", "2024", "2026"} <= set(SEASONS.get_partition_keys())
+    assert GRAPH.get(PAGES).partitions_def == SEASONS
+
+
+@pytest.mark.parametrize(
+    ("when", "partition"),
+    [
+        (datetime(2026, 10, 5, 5, tzinfo=WARSAW), "2026"),
+        (datetime(2027, 3, 1, 5, tzinfo=WARSAW), "2026"),
+    ],
+)
+def test_nightly_schedule_crawls_current_season(when: datetime, partition: str) -> None:
+    result = plusliga_nightly(dg.build_schedule_context(scheduled_execution_time=when))
+    assert isinstance(result, list)
+    assert [r.partition_key for r in result] == [partition]
+
+
+def test_nightly_schedule_skips_summer() -> None:
+    context = dg.build_schedule_context(
+        scheduled_execution_time=datetime(2026, 7, 10, 5, tzinfo=WARSAW)
+    )
+    assert isinstance(plusliga_nightly(context), dg.SkipReason)
+
+
+def test_nightly_transform_catches_up_on_everything() -> None:
+    job = defs.resolve_job_def("transform_all")
+    selected = job.asset_layer.selected_asset_keys
+    assert key("silver", "silver_matches") in selected
+    assert key("gold", "mart_standings") in selected
+    assert PAGES not in selected  # no crawling, only transformation
+    schedule = defs.get_schedule_def("transform_nightly")
+    assert schedule.cron_schedule == "0 6 * * *"
+    assert schedule.default_status == dg.DefaultScheduleStatus.RUNNING
+
+
+def test_duckdb_steps_retry_on_lock_errors() -> None:
+    policy = GRAPH.assets_def_for_key(key("silver", "silver_matches")).op.retry_policy
+    assert policy is not None
+    assert policy.max_retries == 3
+
+
+def test_read_copy_follows_gold(tmp_path: Path) -> None:
+    import duckdb
+
+    from vbdata.orchestration.serving import GOLD_KEYS, READ_COPY, publish_read_copy
+
+    assert key("gold", "mart_standings") in GOLD_KEYS
+    assert key("gold", "fct_match") in GRAPH.get(READ_COPY).parent_keys
+    assert READ_COPY in defs.resolve_job_def("transform_all").asset_layer.selected_asset_keys
+
+    source, target = tmp_path / "vbdata.duckdb", tmp_path / "vbdata_read.duckdb"
+    with duckdb.connect(str(source)) as con:
+        con.execute("create schema gold; create table gold.t as select 42 as x")
+    publish_read_copy(source, target)
+    with duckdb.connect(str(target), read_only=True) as reader:
+        assert reader.execute("select x from gold.t").fetchall() == [(42,)]
+        # a reader holding the copy does not block the next publish
+        publish_read_copy(source, target)

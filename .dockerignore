@@ -1,0 +1,11 @@
+.git
+.venv
+data
+**/__pycache__
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.coverage
+transformations/dbt_vbdata/target
+transformations/dbt_vbdata/logs
+.env

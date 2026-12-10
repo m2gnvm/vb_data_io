@@ -154,10 +154,12 @@ def parse_schedule(html: bytes | str, tour_id: int) -> SchedulePage:
             section.select_one(f"[data-synced-games-content='{key}']")
             for key in ("setsTeamA", "setsTeamB")
         ]
-        start = _datetime_pl(_text(section.select_one(".game-date > span:not(.game-stage)")))
+        when = _text(section.select_one(".game-date > span:not(.game-stage)"))
+        # Future matches show only a date until the hour is confirmed.
+        match_date, start = _date_pl(when.split(",")[0]), _datetime_pl(when)
         if len(team_ids) != 2 or None in team_ids or len(teams) != 2 or None in scores:
             raise ParseError(f"schedule entry {match_id}: unexpected structure")
-        if start is None:
+        if match_date is None:
             raise ParseError(f"schedule entry {match_id}: missing date")
         phase_codes = [
             c.removeprefix("filterable-content-")
@@ -168,6 +170,7 @@ def parse_schedule(html: bytes | str, tour_id: int) -> SchedulePage:
             match_id=match_id,
             phase_code=phase_codes[0] if phase_codes else "",
             phase_label=_text(section.select_one(".game-stage")),
+            match_date=match_date,
             start_time=start,
             team_ids=(team_ids[0], team_ids[1]),  # type: ignore[arg-type]
             team_a_name=_text(teams[0]),

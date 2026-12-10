@@ -1,0 +1,71 @@
+# Local Dagster for VBdata.io (M3).
+#
+#   docker compose up -d --build     # UI: http://localhost:3000
+#   docker compose down              # stop (data stays in ./data and the db volume)
+#
+# Three containers: Postgres (run history), the webserver (UI) and the daemon
+# (schedules, sensors, run queue; it also executes the runs). Source code and
+# the dbt project are mounted, so edits need no rebuild: reload the code
+# location in the UI. Local only: the UI has no login.
+# Bind mounts use `:z` so they also work with SELinux (Fedora, RHEL).
+
+x-dagster: &dagster
+  build:
+    context: .
+    args:
+      DAGSTER_UID: ${DAGSTER_UID:-1000}
+  image: vbdata-dagster:local
+  user: "${DAGSTER_UID:-1000}:0"
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    DAGSTER_PG_HOST: postgres
+    DAGSTER_PG_USER: dagster
+    DAGSTER_PG_PASSWORD: dagster
+    DAGSTER_PG_DB: dagster
+    # Same absolute path as on the host: the Iceberg catalog stores absolute
+    # file paths, so the CLI, `dagster dev` and Docker can share one lakehouse.
+    VBDATA_DATA_DIR: ${PWD}/data
+    VBDATA_DAGSTER_URL: http://localhost:3000
+  volumes:
+    - ./data:${PWD}/data:z
+    - ./src:/opt/vbdata/src:z
+    - ./transformations:/opt/vbdata/transformations:z
+    - dagster-storage:/opt/dagster/home/storage
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: dagster
+      POSTGRES_PASSWORD: dagster
+      POSTGRES_DB: dagster
+    volumes:
+      - dagster-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "dagster"]
+      interval: 5s
+      retries: 10
+
+  dagster-webserver:
+    <<: *dagster
+    command: ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-w", "/opt/dagster/home/workspace.yaml"]
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:3000/server_info')"]
+      interval: 15s
+      retries: 10
+      start_period: 30s
+
+  dagster-daemon:
+    <<: *dagster
+    command: ["dagster-daemon", "run", "-w", "/opt/dagster/home/workspace.yaml"]
+
+volumes:
+  dagster-db:
+  dagster-storage:
