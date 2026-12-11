@@ -137,7 +137,8 @@ limit 10
 ```sql upcoming
 select match_date, start_time, kickoff_local, is_time_confirmed, team_a_name, team_b_name, phase_label
 from vbdata.fixtures
-where season_id = (select season_id from ${selected})
+where not is_placeholder
+    and season_id = (select season_id from ${selected})
 order by match_date, start_time
 limit 10
 ```

@@ -13,6 +13,7 @@ atomically. Point DBeaver at the copy. Reconnect (or refresh) to see new data.
 """
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -86,15 +87,30 @@ DASHBOARDS_AUTOMATION = (
 DASHBOARDS_DIR = DBT_PROJECT_DIR.parents[1] / "dashboards"
 
 
+_ERROR_HINT = re.compile(
+    r"error|heap out of memory|killed|not found|cannot|failed|empty", re.IGNORECASE
+)
+
+
+def error_lines(output: str, limit: int = 15) -> str:
+    """The lines of npm/Evidence output that explain a failure (for the alert)."""
+    lines = [line.strip() for line in output.splitlines() if _ERROR_HINT.search(line)]
+    unique = list(dict.fromkeys(line for line in lines if line))
+    return "\n".join(unique[:limit]) or "(no error lines; see the log metadata)"
+
+
 def _npm(context: dg.AssetExecutionContext, args: list[str], env: dict[str, str]) -> None:
     """Run an npm command in the dashboards folder; its output goes to the run log."""
     result = subprocess.run(
         ["npm", *args], cwd=DASHBOARDS_DIR, env=env, capture_output=True, text=True, check=False
     )
-    tail = (result.stdout + result.stderr)[-4000:]
+    output = result.stdout + "\n" + result.stderr
+    tail = output[-4000:]
     if result.returncode != 0:
+        command = " ".join(args)
         raise dg.Failure(
-            f"npm {' '.join(args)} failed (exit {result.returncode})", metadata={"log": tail}
+            f"npm {command} failed (exit {result.returncode}):\n{error_lines(output)}",
+            metadata={"log": tail},
         )
     context.log.info(f"npm {' '.join(args)}: ok\n{tail[-1500:]}")
 

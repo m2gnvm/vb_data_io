@@ -161,7 +161,8 @@ order by points_total desc
 select match_date, start_time, kickoff_local,
     case when team_a_id = '${params.team}' then team_b_name else team_a_name end as opponent
 from vbdata.fixtures
-where season_id = (select season_id from ${selected})
+where not is_placeholder
+    and season_id = (select season_id from ${selected})
     and '${params.team}' in (team_a_id, team_b_id)
 order by match_date
 limit 5

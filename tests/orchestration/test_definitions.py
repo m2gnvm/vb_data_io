@@ -201,3 +201,13 @@ def test_dashboards_rebuild_on_update_locally_and_nightly_in_production() -> Non
     finally:
         del os.environ["VBDATA_DASHBOARDS_SCHEDULE"]
         importlib.reload(serving)
+
+
+def test_failed_dashboard_build_reports_the_error_lines() -> None:
+    from vbdata.orchestration.serving import error_lines
+
+    output = "\n".join(
+        ["> evidence build:strict", "building pages...", "FATAL ERROR: heap out of memory"] * 2
+        + ["Build failed"]
+    )
+    assert error_lines(output) == "FATAL ERROR: heap out of memory\nBuild failed"

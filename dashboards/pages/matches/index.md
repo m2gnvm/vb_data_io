@@ -84,7 +84,8 @@ from ${results}
 ```sql fixtures
 select *
 from vbdata.fixtures
-where season_id = (select season_id from ${selected})
+where not is_placeholder
+    and season_id = (select season_id from ${selected})
     and (team_a_id like '${inputs.team.value}' or team_b_id like '${inputs.team.value}')
 order by match_date, start_time
 ```
