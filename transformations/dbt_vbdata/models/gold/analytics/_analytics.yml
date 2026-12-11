@@ -46,7 +46,11 @@ models:
         data_tests: [not_null]
       - name: attack_efficiency
         data_tests:
-          - not_null
+          # Warn only: a team whose season page does not exist at the source
+          # (HTTP 404) has no crawled players, so no player stats.
+          - not_null:
+              config:
+                severity: warn
           - value_between:
               arguments: {min_value: -1, max_value: 1}
 

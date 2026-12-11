@@ -6,7 +6,10 @@ vbdata:
     dev:
       type: duckdb
       path: "{{ env_var('VBDATA_GOLD_PATH', '../../data/gold/vbdata.duckdb') }}"
-      threads: 4
+      # Tunable for small servers (production sets 2 threads, 1GB).
+      threads: "{{ env_var('VBDATA_DBT_THREADS', '4') | as_number }}"
+      settings:
+        memory_limit: "{{ env_var('VBDATA_DUCKDB_MEMORY_LIMIT', '4GB') }}"
       plugins:
         # Silver sources are read from the Iceberg catalog via PyIceberg.
         - module: iceberg

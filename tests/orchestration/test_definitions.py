@@ -172,3 +172,32 @@ def test_dashboards_follow_the_read_copy() -> None:
     assert GRAPH.get(DASHBOARDS).parent_keys == {READ_COPY}
     assert DASHBOARDS in defs.resolve_job_def("transform_all").asset_layer.selected_asset_keys
     assert (DASHBOARDS_DIR / "sources" / "vbdata" / "connection.yaml").exists()
+
+
+def test_publish_site_switches_atomically_and_keeps_one_previous(tmp_path: Path) -> None:
+    from vbdata.orchestration.serving import publish_site
+
+    build, site = tmp_path / "build", tmp_path / "site"
+    for version in ("v1", "v2", "v3"):
+        build.mkdir(exist_ok=True)
+        (build / "index.html").write_text(version)
+        publish_site(build, site)
+    assert (site / "current" / "index.html").read_text() == "v3"
+    assert (site / "current").is_symlink()
+    assert sorted(p.name for p in (site / "releases").iterdir()) == ["2", "3"]  # keep=2
+
+
+def test_dashboards_rebuild_on_update_locally_and_nightly_in_production() -> None:
+    import importlib
+    import os
+
+    import vbdata.orchestration.serving as serving
+    from vbdata.orchestration.transform import BUILD_IF_MISSING, DBT_AUTOMATION
+
+    assert serving.DASHBOARDS_AUTOMATION is DBT_AUTOMATION  # local default
+    os.environ["VBDATA_DASHBOARDS_SCHEDULE"] = "nightly"
+    try:
+        assert importlib.reload(serving).DASHBOARDS_AUTOMATION is BUILD_IF_MISSING
+    finally:
+        del os.environ["VBDATA_DASHBOARDS_SCHEDULE"]
+        importlib.reload(serving)

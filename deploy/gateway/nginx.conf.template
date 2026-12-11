@@ -1,0 +1,46 @@
+# One login for everything: the dashboards (static site) and the Dagster UI.
+server {
+    listen 80;
+    server_name _;
+    # Resolve the Dagster container at request time (Docker DNS), so nginx
+    # starts even before Dagster is up.
+    resolver 127.0.0.11 valid=30s ipv6=off;
+
+    auth_basic "VBdata.io (private: league data is not public)";
+    auth_basic_user_file /etc/nginx/.htpasswd;
+
+    # Health check for Coolify / Docker, without login.
+    location = /healthz {
+        auth_basic off;
+        return 200 "ok\n";
+    }
+
+    # Dagster UI (served under /dagster by dagster-webserver --path-prefix).
+    location /dagster {
+        set $dagster http://dagster-webserver:3000;
+        proxy_pass $dagster;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 300s;
+        client_max_body_size 10m;
+    }
+
+    # Dashboards: the latest published release (symlink switched atomically).
+    location / {
+        root /site/current;
+        index index.html;
+        try_files $uri $uri/ $uri.html =404;
+        error_page 404 /building.html;
+    }
+    # Shown until the first site is published (fresh server) or for unknown pages.
+    location = /building.html {
+        root /usr/share/nginx/html;
+    }
+    location /data/ {
+        root /site/current;
+        add_header Cache-Control "no-cache";
+    }
+}

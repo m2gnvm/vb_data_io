@@ -22,6 +22,7 @@ import duckdb
 
 from vbdata.config import Settings
 from vbdata.orchestration.transform import (
+    BUILD_IF_MISSING,
     DBT_AUTOMATION,
     DUCKDB_POOL,
     DUCKDB_RETRY,
@@ -73,6 +74,15 @@ def duckdb_read_copy() -> dg.MaterializeResult[None]:
 
 
 DASHBOARDS = dg.AssetKey(["serving", "dashboards"])
+# Locally the site follows every update. On a small server the build is heavy
+# (~2.5-3 GB for a few minutes), so production sets VBDATA_DASHBOARDS_SCHEDULE=
+# nightly: automation only builds a missing site (first start) and the 06:00
+# catch-up job (transform_all) rebuilds it once a day.
+DASHBOARDS_AUTOMATION = (
+    BUILD_IF_MISSING
+    if os.environ.get("VBDATA_DASHBOARDS_SCHEDULE", "on_update") == "nightly"
+    else DBT_AUTOMATION
+)
 DASHBOARDS_DIR = DBT_PROJECT_DIR.parents[1] / "dashboards"
 
 
@@ -94,7 +104,7 @@ def _npm(context: dg.AssetExecutionContext, args: list[str], env: dict[str, str]
     deps=[READ_COPY],
     group_name="serving",
     kinds={"evidence"},
-    automation_condition=DBT_AUTOMATION,
+    automation_condition=DASHBOARDS_AUTOMATION,
     description=(
         "Evidence BI site (dashboards/build), served on :3001. Rebuilt after every "
         "read-copy update: `npm run sources` (queries -> Parquet) + `npm run build:strict`."
@@ -111,9 +121,38 @@ def dashboards(context: dg.AssetExecutionContext) -> dg.MaterializeResult[None]:
             read_copy_path(Settings.from_env()), DASHBOARDS_DIR / "sources" / "vbdata"
         ),
     }
+    # A build that was killed half-way (e.g. out of memory) leaves Evidence's
+    # generated template broken, and every later build fails on it: start clean.
+    shutil.rmtree(DASHBOARDS_DIR / ".evidence" / "template", ignore_errors=True)
     if not (DASHBOARDS_DIR / "node_modules").exists():
         _npm(context, ["ci", "--no-audit", "--no-fund"], env)
     _npm(context, ["run", "sources"], env)
     _npm(context, ["run", "build:strict"], env)  # a broken query fails the run
-    pages = sum(1 for _ in (DASHBOARDS_DIR / "build").rglob("index.html"))
-    return dg.MaterializeResult(metadata={"pages": pages, "url": "http://localhost:3001"})
+    build = DASHBOARDS_DIR / "build"
+    pages = sum(1 for _ in build.rglob("index.html"))
+    site_dir = os.environ.get("VBDATA_SITE_DIR")
+    if site_dir:
+        published = publish_site(build, Path(site_dir))
+        context.log.info(f"Published {pages} pages to {published}")
+    url = os.environ.get("VBDATA_SITE_URL", "http://localhost:3001")
+    return dg.MaterializeResult(metadata={"pages": pages, "url": url})
+
+
+def publish_site(build: Path, site_dir: Path, keep: int = 2) -> Path:
+    """Copy a finished build to site_dir/releases/<n> and repoint site_dir/current.
+
+    The web server serves ``current`` (a symlink), so a visitor never sees a
+    half-copied site, and the previous release stays for a quick rollback.
+    """
+    releases = site_dir / "releases"
+    releases.mkdir(parents=True, exist_ok=True)
+    numbers = sorted(int(p.name) for p in releases.iterdir() if p.name.isdigit())
+    release = releases / str((numbers[-1] + 1) if numbers else 1)
+    shutil.copytree(build, release)
+    link = site_dir / "current.tmp"
+    link.unlink(missing_ok=True)
+    link.symlink_to(release.relative_to(site_dir))
+    os.replace(link, site_dir / "current")  # atomic switch
+    for old in sorted(int(p.name) for p in releases.iterdir() if p.name.isdigit())[:-keep]:
+        shutil.rmtree(releases / str(old))
+    return release

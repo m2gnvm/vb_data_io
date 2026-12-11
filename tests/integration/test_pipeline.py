@@ -257,3 +257,20 @@ def test_new_identity_match_repoints_rows_built_earlier(tmp_path: Path) -> None:
     lake.dbt_build()  # incremental, no --full-refresh
     assert lake.query(stats.format(t1_id)) == [(0,)]
     assert lake.query(stats.format(p102)) == [(3,)]  # 2 PlusLiga matches + 1 in 1. Liga
+
+
+def test_team_without_a_page_gets_its_name_from_the_schedule(tmp_path: Path) -> None:
+    """PLS has no page for some team seasons (404): the crawl still succeeds and
+    the team keeps its name, taken from the schedule (PlusLiga 2021/22 case)."""
+    from vbdata.connectors.plusliga import urls
+
+    site = FakeSite()
+    site.missing.add(urls.team_season_url(T1_SEASON.tour_id, 40, T1.base_url))
+    lake = Lake(tmp_path)
+    lake.ingest(site)  # asserts every season succeeded
+    lake.load()
+    lake.dbt_build()
+    assert lake.query(
+        "select team_name from gold.mart_standings "
+        "where season_id = 'tauron1liga-2024' order by position"
+    ) == [("Alpha Juniors",), ("Delta Club",)]

@@ -43,7 +43,8 @@ class FakeSite:
 
     def __init__(self) -> None:
         self.widget_game = 9000
-        self.failing: set[str] = set()
+        self.failing: set[str] = set()  # answered 403: a real failure
+        self.missing: set[str] = set()  # answered 404: the source has no such page
         self.requests: Counter[str] = Counter()
         # points per (match, player): Alpha wins both matches.
         # Player 301 moves from Beta to Alpha on 16 Sep: he plays match 1001
@@ -179,6 +180,8 @@ class FakeSite:
         url = str(request.url)
         self.requests[url] += 1
         if url in self.failing:
+            return httpx.Response(403)
+        if url in self.missing:
             return httpx.Response(404)
         body = self.pages().get(url)
         if body is None:

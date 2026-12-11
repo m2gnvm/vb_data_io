@@ -12,6 +12,8 @@
 - ``alert_on_run_failure`` (sensor) sends an alert for every failed run.
 """
 
+import os
+
 import dagster as dg
 from dagster._core.definitions.unresolved_asset_job_definition import UnresolvedAssetJobDefinition
 
@@ -22,6 +24,13 @@ from vbdata.orchestration.serving import DASHBOARDS, READ_COPY
 from vbdata.orchestration.transform import vbdata_dbt
 
 WARSAW = "Europe/Warsaw"
+# Crawl schedules start stopped locally; production sets
+# VBDATA_SCHEDULES=running so a fresh server crawls nightly on its own.
+CRAWL_SCHEDULE_STATUS = (
+    dg.DefaultScheduleStatus.RUNNING
+    if os.environ.get("VBDATA_SCHEDULES", "stopped").lower() == "running"
+    else dg.DefaultScheduleStatus.STOPPED
+)
 
 
 def crawl_job_and_schedule(
@@ -40,7 +49,7 @@ def crawl_job_and_schedule(
         job=job,
         cron_schedule=cron,
         execution_timezone=WARSAW,
-        default_status=dg.DefaultScheduleStatus.STOPPED,
+        default_status=CRAWL_SCHEDULE_STATUS,
         description=f"Crawl the current {league.name} season (September to May).",
     )
     def nightly(context: dg.ScheduleEvaluationContext) -> dg.SkipReason | list[dg.RunRequest]:

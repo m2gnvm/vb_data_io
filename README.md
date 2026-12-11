@@ -21,6 +21,7 @@ DuckDB, dbt, Dagster) designed to run for ~$5–30/month.
 | [PlusLiga source](docs/sources/plusliga.md) | URLs, available data, terms of use |
 | [Metric definitions](docs/metrics/metrics.md) | Canonical formulas |
 | [Architecture decisions](docs/architecture/decisions/) | ADRs |
+| [Deploy on Coolify](docs/deploy/coolify.md) | Production on a small VPS: compose, login gateway, seeding, limits |
 
 ## Quick start
 
@@ -182,6 +183,8 @@ dashboards/          Evidence BI site: pages/ (Markdown + SQL), sources/ (querie
 deploy/dagster/      Dagster instance and workspace config for Docker
 deploy/nginx/        nginx config serving the dashboards
 Dockerfile, docker-compose.yml   local Dagster (Postgres + webserver + daemon)
+docker-compose.prod.yml          production (Coolify): + login gateway, memory limits
+deploy/gateway/      nginx login gateway image (basic auth, /dagster proxy, static site)
 scripts/             demos
 tests/integration/   offline end-to-end pipeline test (fake site -> Gold)
 tests/unit/          fast tests, no network

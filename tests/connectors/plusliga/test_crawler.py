@@ -123,6 +123,16 @@ def test_unparseable_page_is_stored_and_reported(site: FakeSite, tmp_path: Path)
     assert latest.meta.ingestion_status == "parse_failed"
 
 
+def test_team_page_that_does_not_exist_is_not_a_failure(site: FakeSite, tmp_path: Path) -> None:
+    # PLS has no page for some team seasons (HTTP 404): count it, do not fail,
+    # so the season is not "partial" every night forever.
+    site.missing.add(urls.team_season_url(TOUR, 20))
+    manifest = crawl(site, tmp_path)[0].ingest_season(SEASON)
+    assert manifest.status == "succeeded"
+    assert manifest.failures == []
+    assert manifest.counts["team_season.not_found"] == 1
+
+
 def test_missing_schedule_fails_the_run(site: FakeSite, tmp_path: Path) -> None:
     site.failing.add(urls.schedule_url(TOUR))
     crawler, _ = crawl(site, tmp_path)

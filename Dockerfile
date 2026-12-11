@@ -30,13 +30,22 @@ COPY src ./src
 COPY transformations ./transformations
 RUN uv sync --locked --no-dev --group orchestration
 
+# Evidence dashboards project with its npm dependencies (production builds the
+# site inside the container; locally the folder is mounted over this copy).
+COPY dashboards ./dashboards
+RUN cd dashboards && npm ci --no-audit --no-fund && rm -rf /opt/dagster/home/storage/npm-cache
+
 COPY deploy/dagster/dagster.yaml deploy/dagster/workspace.yaml /opt/dagster/home/
+# Production instance (one run at a time, small server): DAGSTER_HOME=/opt/dagster/prod
+COPY deploy/dagster/workspace.yaml /opt/dagster/prod/
+COPY deploy/dagster/dagster.prod.yaml /opt/dagster/prod/dagster.yaml
 
 # Compose runs the containers as the host user (DAGSTER_UID) so ./data stays
 # writable. Give that UID a named account, and let it write Dagster's storage.
 ARG DAGSTER_UID=1000
 RUN useradd --uid "${DAGSTER_UID}" --gid 0 --home-dir /opt/dagster/home --no-create-home dagster \
-    && mkdir -p /opt/dagster/home/storage /opt/vbdata/data \
-    && chmod -R 777 /opt/dagster/home /opt/vbdata/data /opt/vbdata/transformations
+    && mkdir -p /opt/dagster/home/storage /opt/dagster/prod/storage /opt/vbdata/data /site /data \
+    && chmod -R 777 /opt/dagster/home /opt/dagster/prod /opt/vbdata/data /site /data \
+        /opt/vbdata/transformations /opt/vbdata/dashboards
 
 EXPOSE 3000

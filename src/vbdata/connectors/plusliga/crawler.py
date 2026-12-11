@@ -11,6 +11,8 @@ Refresh policy (keeps re-runs cheap and polite):
   latest snapshot is older than the season's last started match plus
   ``refresh_window``.
 * ``full_refresh=True`` fetches everything.
+* A team or player page that does not exist (HTTP 404) is counted as
+  ``<entity>.not_found`` and does not fail the run (``MAY_BE_MISSING``).
 
 A snapshot is written only when the parsed content changed (see bronze.py).
 """
@@ -47,6 +49,11 @@ from vbdata.ingestion.http import FetchError, PoliteHttpClient
 log = structlog.get_logger(__name__)
 
 M = TypeVar("M", bound=BaseModel)
+
+
+# Pages the source may legitimately not have (HTTP 404 is recorded, not failed).
+# Schedule and match pages must exist: a 404 there is still a failure.
+MAY_BE_MISSING = frozenset({"team_season", "player_season"})
 
 
 def new_run_id(now: datetime) -> str:
@@ -204,6 +211,13 @@ class PlusLigaCrawler:
         try:
             result = self.client.get(url)
         except FetchError as exc:
+            if exc.status_code == 404 and entity in MAY_BE_MISSING:
+                # PLS has no page for some team/player seasons (e.g. PlusLiga
+                # 2021/22 MKS Będzin). Retrying never helps, so this is not a
+                # failure; the team's name comes from the schedule instead.
+                manifest.count(f"{entity}.not_found")
+                log.warning("page_not_found", entity=entity, record_id=record_id, url=url)
+                return None
             manifest.count(f"{entity}.fetch_failed")
             manifest.failures.append(
                 RunFailure(entity_type=entity, source_record_id=record_id, url=url, error=str(exc))

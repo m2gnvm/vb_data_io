@@ -1,0 +1,122 @@
+# Production deployment (Coolify, small shared VPS): https://vbdata.kamilstankowski.pl
+#
+#   gateway (nginx, login) ─┬─ /          dashboards (static site, /site/current)
+#                           └─ /dagster   dagster-webserver
+#   dagster-daemon: schedules, sensors and runs (crawl -> dbt -> checks -> site)
+#   postgres: Dagster run history
+#
+# Coolify: "Docker Compose" resource from this repository, compose file
+# /docker-compose.prod.yml, domain on the `gateway` service (port 80). Set the
+# required variables in Coolify (VBDATA_AUTH_USER, VBDATA_AUTH_PASSWORD,
+# POSTGRES_PASSWORD). See docs/deploy/coolify.md.
+#
+# Sized for ~4 GB RAM shared with other apps: one Dagster run at a time
+# (deploy/dagster/dagster.prod.yaml) and one step at a time, RAM limits per
+# container (the daemon may overflow into host swap during the nightly site
+# build), 2 dbt threads and a DuckDB memory limit. The dashboards are rebuilt
+# once a night by the 06:00 catch-up job.
+
+x-dagster: &dagster
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: vbdata-platform:prod
+  restart: unless-stopped
+  environment: &dagster-env
+    DAGSTER_HOME: /opt/dagster/prod
+    DAGSTER_PG_HOST: postgres
+    DAGSTER_PG_USER: dagster
+    DAGSTER_PG_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    DAGSTER_PG_DB: dagster
+    VBDATA_DATA_DIR: /data
+    VBDATA_SITE_DIR: /site
+    VBDATA_SITE_URL: ${VBDATA_PUBLIC_URL:-https://vbdata.kamilstankowski.pl}
+    VBDATA_DAGSTER_URL: ${VBDATA_PUBLIC_URL:-https://vbdata.kamilstankowski.pl}/dagster
+    VBDATA_SCHEDULES: running
+    VBDATA_ALERT_WEBHOOK_URL: ${VBDATA_ALERT_WEBHOOK_URL:-}
+    VBDATA_LOG_JSON: "true"
+    DBT_TARGET_PATH: /opt/dagster/prod/storage/dbt-target
+    VBDATA_MAX_CONCURRENT_STEPS: "1"
+    VBDATA_DBT_THREADS: "2"
+    VBDATA_DUCKDB_MEMORY_LIMIT: 700MB
+    # The dashboard build (Evidence/Vite) needs ~2 GB of Node heap.
+    NODE_OPTIONS: --max-old-space-size=2048
+    # Rebuild the dashboards once a night (06:00 catch-up), not after every update.
+    VBDATA_DASHBOARDS_SCHEDULE: nightly
+    npm_config_cache: /tmp/npm-cache
+  volumes:
+    - vbdata-data:/data
+    - vbdata-site:/site
+    - dagster-storage:/opt/dagster/prod/storage
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dagster
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: dagster
+    volumes:
+      - dagster-db:/var/lib/postgresql/data
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "dagster"]
+      interval: 10s
+      retries: 10
+
+  dagster-webserver:
+    <<: *dagster
+    command:
+      - dagster-webserver
+      - -h
+      - 0.0.0.0
+      - -p
+      - "3000"
+      - -w
+      - /opt/dagster/prod/workspace.yaml
+      - --path-prefix
+      - /dagster
+    mem_limit: 640m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:3000/dagster/server_info')"]
+      interval: 30s
+      retries: 10
+      start_period: 60s
+
+  dagster-daemon:
+    <<: *dagster
+    command: ["dagster-daemon", "run", "-w", "/opt/dagster/prod/workspace.yaml"]
+    # Runs execute here: crawl, dbt (DuckDB), Evidence build (Node). RAM is
+    # capped at 2 GB so other apps on the VPS keep theirs; the nightly site
+    # build (~2.5-3 GB for a few minutes) overflows into swap instead
+    # (requires swap on the host, see docs/deploy/coolify.md).
+    mem_limit: 2g
+    memswap_limit: 4g
+
+  gateway:
+    build:
+      context: deploy/gateway
+    image: vbdata-gateway:prod
+    restart: unless-stopped
+    environment:
+      VBDATA_AUTH_USER: ${VBDATA_AUTH_USER:?set VBDATA_AUTH_USER}
+      VBDATA_AUTH_PASSWORD: ${VBDATA_AUTH_PASSWORD:?set VBDATA_AUTH_PASSWORD}
+    volumes:
+      - vbdata-site:/site:ro
+    expose:
+      - "80"
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 30s
+      retries: 5
+
+volumes:
+  vbdata-data:
+  vbdata-site:
+  dagster-storage:
+  dagster-db:
