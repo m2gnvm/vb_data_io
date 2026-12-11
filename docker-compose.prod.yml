@@ -92,10 +92,10 @@ services:
     command: ["dagster-daemon", "run", "-w", "/opt/dagster/prod/workspace.yaml"]
     # Runs execute here: crawl, dbt (DuckDB), Evidence build (Node). RAM is
     # capped at 2 GB so other apps on the VPS keep theirs; the nightly site
-    # build (~2.5-3 GB for a few minutes) overflows into swap instead
-    # (requires swap on the host, see docs/deploy/coolify.md).
+    # build (measured ~3.8-4 GB on a 2 vCPU VPS) overflows into up to 4 GB of
+    # swap instead (requires a 4 GB swap file on the host, docs/deploy/coolify.md).
     mem_limit: 2g
-    memswap_limit: 4g
+    memswap_limit: 6g
 
   gateway:
     build:

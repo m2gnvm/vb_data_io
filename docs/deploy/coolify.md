@@ -14,19 +14,23 @@ everything sits behind a login. Only `/healthz` is public.
 
 ## 0. Swap on the VPS (once)
 
-The nightly dashboard build (Evidence/Vite) needs about 2.5–3 GB for a few
-minutes. The daemon container has a hard **2 GB RAM** cap, so your other apps
-keep their memory, and it may overflow into **swap** (`memswap_limit: 4g`).
-Without swap the build would be killed. Check with `free -h`, and if there is
-no swap, add 2 GB as root:
+The nightly dashboard build (Evidence/Vite) needs about 4 GB in total for a
+few minutes (measured on a 4 GB, 2 vCPU VPS). The daemon container has a hard
+**2 GB RAM** cap, so your other apps keep their memory, and it may overflow into
+up to 4 GB of **swap** (`memswap_limit: 6g`). Without enough swap the build is
+killed (`Killed` in the Dagster failure). Check with `free -h`, and create a
+**4 GB** swap file as root:
 
 ```bash
-fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
 ```
 
 ```bash
 echo '/swapfile none swap sw 0 0' >> /etc/fstab
 ```
+
+Keep the default `vm.swappiness=60`. With a low value (e.g. 10), the kernel
+kills the build at the container's RAM cap instead of swapping.
 
 ## 1. DNS
 
